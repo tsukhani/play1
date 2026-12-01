@@ -1011,10 +1011,11 @@ public class Play {
     }
 
     private static synchronized void detectChangesLocked() {
-        // PF-262: an @OnApplicationStop job is an invocation, so it gets here from stop(). What made start()
-        // stop the application may still show as a change, because the path hash changes with the class loader,
-        // which start() replaces after stop(): starting again from here stopped again, without end. At a
-        // shutdown, it started the application that was to end.
+        // PF-262: an invocation that a plugin runs in its onApplicationStop gets here from stop(); jobs did,
+        // until Job.init() stopped detecting changes. What made start() stop the application may still show as
+        // a change, because the path hash changes with the class loader, which start() replaces after stop():
+        // starting again from here stopped again, without end. At a shutdown, it started the application that
+        // was to end.
         if (stopping) {
             return;
         }

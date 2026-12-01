@@ -67,11 +67,11 @@ public class MigrateSchema extends Job { ... }
 @OnApplicationStart(priority = 10)
 public class WarmCaches extends Job { ... }
 
-If you want your jobs to start when your application starts, but you want to start processing incoming requests immediately, you can annotate your job like this: <code>@OnApplicationStart(async=true)</code>. Then your job will be started in the background when the application starts. All async jobs will be started at the same time. <code>priority</code> only orders the synchronous jobs; async jobs are submitted in priority order but, running concurrently, may still finish in any order.
+If you want your jobs to start when your application starts, but you want to start processing incoming requests immediately, you can annotate your job like this: <code>@OnApplicationStart(async=true)</code>. Then your job will be started in the background when the application starts. All async jobs will be started at the same time. In DEV mode as in PROD mode they run beside the synchronous jobs that have not finished, so an async job must not rely on one having run. <code>priority</code> only orders the synchronous jobs; async jobs are submitted in priority order but, running concurrently, may still finish in any order.
 
 p(note). **Warning**
  
-When you run the application in DEV mode, the application waits for the first HTTP request to start. Moreover when you are in DEV mode, the application will sometimes automatically restart when needed. 
+When you run the application in DEV mode, the application waits for the first HTTP request to start. Moreover when you are in DEV mode, the application will sometimes automatically restart when needed. It is a request that picks up a change to your sources, never a job (PF-262): a job runs with the code its application was started with or a request has reloaded since, so an edited <code>@Every</code> job runs its new code after the next request.
  
 When you run in PROD mode, the application will start synchronously with the server start.
 

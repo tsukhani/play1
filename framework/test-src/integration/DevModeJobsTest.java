@@ -23,19 +23,21 @@ import org.junit.jupiter.api.io.TempDir;
 import play.server.Server;
 
 /**
- * PF-262: an {@code @OnApplicationStop} job is an invocation, and an invocation detects changes
- * when it begins. A DEV restart stops the application before it replaces the class loader, whose
- * path hash is what tells that a source was added or removed, so the stop job of such a restart
- * found the same change again and restarted the application again, without end. {@code Play}
- * detects no changes while it stops.
+ * PF-262: jobs in DEV and the start, stop and restart of the application. An invocation detects
+ * changes when it begins, and a job is one. An {@code @OnApplicationStop} job found the change its
+ * restart was for again, since the class loader and its path hash are replaced after the stop, and
+ * restarted the application again, without end. A job on another thread waited for the lock that a
+ * start, a stop and a detection hold: a start or stop job that waited for it hung, and the stop's
+ * drain of the jobs spent all its 30 s on one. A job detects no changes now, only a request does,
+ * and {@code Play} detects none while it stops.
  *
- * <p>Each case starts a scratch DEV application in a child JVM and makes a change. Its start and
- * stop jobs log the class loader they came from, so the console shows how often each ran and
- * with which classes. A JVM that loops answers no request and no stop, so the cases end it by force.
+ * <p>Each case runs a scratch DEV application in a child JVM. Its jobs log the class loader they
+ * came from, so the console shows how often each ran and with which classes. A JVM that loops or
+ * hangs answers no request and no stop, so the cases end it by force.
  */
-public class DevRestartStopJobTest {
+public class DevModeJobsTest {
 
-    private static final String SECRET = "devrestartstopjobtestsecret1234567890devrestartstopjobtest1234";
+    private static final String SECRET = "devmodejobstestsecret1234567890devmodejobstestsecret1234567890ab";
 
     @Test
     public void anAddedSourceRestartsTheApplicationOnce(@TempDir File app) throws Exception {
@@ -77,6 +79,8 @@ public class DevRestartStopJobTest {
                 @Override public void detectChange() {
                     if (asked() != asked) { throw new RuntimeException("a plugin asks"); }
                 }
+                // as an invocation that it runs here does: a job detects nothing
+                @Override public void onApplicationStop() { play.Play.detectChanges(); }
             }
             """);
         Process server = server(app);
@@ -105,6 +109,137 @@ public class DevRestartStopJobTest {
         assertThat(lines(app, "Restart:")).as("console:%n%s", head(app)).isEmpty();
         assertThat(loaders(app, "BOOT")).hasSize(1);
         assertThat(loaders(app, "FAREWELL")).as("console:%n%s", head(app)).isEqualTo(loaders(app, "BOOT"));
+    }
+
+    @Test
+    public void aStopJobCanWaitForAnotherJobAtARestart(@TempDir File app) throws Exception {
+        scratchApp(app);
+        farewellWaitsForAnotherJob(app);
+        Process server = server(app);
+        try {
+            write(app, "app/models/Added.java", "package models;\npublic final class Added { }\n");
+
+            assertRestartedOnce(app);
+            assertThat(loaders(app, "OTHER")).isEqualTo(loaders(app, "FAREWELL"));
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+    }
+
+    @Test
+    public void aStopJobCanWaitForAnotherJobAtTheShutdown(@TempDir File app) throws Exception {
+        scratchApp(app);
+        farewellWaitsForAnotherJob(app);
+        Process server = server(app);
+        try {
+            write(app, "server.stop", "");
+
+            assertThat(server.waitFor(60, TimeUnit.SECONDS)).as("the JVM ended; console:%n%s", head(app)).isTrue();
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+        assertThat(loaders(app, "FAREWELL")).as("console:%n%s", head(app)).isEqualTo(loaders(app, "BOOT"));
+        assertThat(loaders(app, "OTHER")).isEqualTo(loaders(app, "BOOT"));
+    }
+
+    @Test
+    public void aStartJobCanWaitForAnotherJob(@TempDir File app) throws Exception {
+        scratchApp(app);
+        write(app, "app/jobs/Other.java", OTHER);
+        write(app, "app/jobs/Waiting.java", """
+            package jobs;
+            @play.jobs.OnApplicationStart
+            public class Waiting extends play.jobs.Job<Void> {
+                @Override public void doJob() throws Exception { play.Logger.info("WAITING %s", new Other().now().get()); }
+            }
+            """);
+        Process server = server(app);
+        try {
+            assertThat(loaders(app, "WAITING")).as("console:%n%s", head(app)).isEqualTo(loaders(app, "BOOT"));
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+    }
+
+    @Test
+    public void aJobThatBeginsDuringTheStopDoesNotHoldItUp(@TempDir File app) throws Exception {
+        scratchApp(app);
+        write(app, "app/jobs/Tick.java", TICK);
+        // the stop outlasts the next tick or two, and the drain of the jobs comes after the stop jobs
+        edit(app, "app/jobs/Farewell.java", "doJob() { Nested.log(); }", "doJob() throws Exception { Nested.log(); Thread.sleep(2500); }");
+        Process server = server(app);
+        try {
+            write(app, "app/models/Added.java", "package models;\npublic final class Added { }\n");
+
+            assertRestartedOnce(app);
+            assertThat(lines(app, "did not terminate")).as("console:%n%s", head(app)).isEmpty();
+            List<String> console = Files.readAllLines(console(app).toPath());
+            int stopped = indexOf(console, 0, "FAREWELL ");
+            int restarted = indexOf(console, stopped, "BOOT ");
+            String first = loaders(app, "BOOT").getFirst();
+            assertThat(console.subList(stopped, restarted)).as("a tick of the application that stops, while it stops")
+                .anyMatch(line -> line.endsWith("TICK " + first));
+            assertThat(console.subList(restarted, console.size())).as("and none after the restart")
+                .noneMatch(line -> line.endsWith("TICK " + first));
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+    }
+
+    @Test
+    public void aJobLeavesAChangeToTheNextRequest(@TempDir File app) throws Exception {
+        scratchApp(app);
+        write(app, "app/jobs/Tick.java", TICK);
+        Process server = server(app);
+        try {
+            write(app, "app/models/Added.java", "package models;\npublic final class Added { }\n");
+            int ticks = loaders(app, "TICK").size();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (loaders(app, "TICK").size() < ticks + 2 && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(loaders(app, "TICK")).as("console:%n%s", head(app)).hasSizeGreaterThanOrEqualTo(ticks + 2);
+            assertThat(lines(app, "Restart:")).as("console:%n%s", head(app)).isEmpty();
+
+            assertRestartedOnce(app);
+            assertThat(lines(app, "did not terminate")).as("console:%n%s", head(app)).isEmpty();
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+    }
+
+    private static final String OTHER = """
+        package jobs;
+        public class Other extends play.jobs.Job<Integer> {
+            @Override public Integer doJobWithResult() {
+                int loader = System.identityHashCode(getClass().getClassLoader());
+                play.Logger.info("OTHER %s", loader);
+                return loader;
+            }
+        }
+        """;
+
+    private static final String TICK = """
+        package jobs;
+        @play.jobs.Every("1s")
+        public class Tick extends play.jobs.Job<Void> {
+            @Override public void doJob() { play.Logger.info("TICK %s", System.identityHashCode(getClass().getClassLoader())); }
+        }
+        """;
+
+    private static void farewellWaitsForAnotherJob(File app) throws IOException {
+        write(app, "app/jobs/Other.java", OTHER);
+        edit(app, "app/jobs/Farewell.java", "doJob() { Nested.log(); }",
+            "doJob() throws Exception { if (new Other().now().get() == models.Loader.of(Nested.class)) { Nested.log(); } }");
+    }
+
+    private static int indexOf(List<String> console, int from, String text) {
+        for (int i = from; i < console.size(); i++) {
+            if (console.get(i).contains(text)) {
+                return i;
+            }
+        }
+        throw new AssertionError("no '" + text + "' from line " + from + " of:\n" + String.join("\n", console));
     }
 
     /** The next request restarts the application, and the one after it does not. */
@@ -214,6 +349,12 @@ public class DevRestartStopJobTest {
 
     private static File console(File app) {
         return new File(app, "server.out");
+    }
+
+    private static void edit(File app, String path, String from, String to) throws IOException {
+        String content = Files.readString(app.toPath().resolve(path));
+        assertThat(content).contains(from);
+        write(app, path, content.replace(from, to));
     }
 
     private static void write(File app, String path, String content) throws IOException {

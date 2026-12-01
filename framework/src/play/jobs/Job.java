@@ -62,6 +62,23 @@ public class Job<V> extends Invoker.Invocation implements Callable<V> {
     }
 
     /**
+     * PF-262: a job runs in the application that started it, in DEV as in PROD, and leaves the detection of
+     * changes to the next request. Detecting them takes the lock that a start, a stop and a detection hold,
+     * so a start or stop job that waited for another job hung, the drain of the jobs at a stop waited for a
+     * job that waited for the stop, and a job that found a change itself restarted the application it was
+     * part of. A job that begins before the application is started still waits for the start.
+     */
+    @Override
+    public boolean init() {
+        if (!Play.started) {
+            return super.init();
+        }
+        Thread.currentThread().setContextClassLoader(Play.classloader);
+        InvocationContext.current.set(getInvocationContext());
+        return true;
+    }
+
+    /**
      * Here you do the job
      * 
      * @throws Exception
