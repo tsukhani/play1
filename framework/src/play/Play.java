@@ -82,6 +82,11 @@ public class Play {
      */
     public static boolean started = false;
     /**
+     * PF-262: whether {@link #stop()} is stopping the plugins. Guarded by the {@code Play.class} monitor,
+     * which {@code stop()} holds meanwhile, so only the stopping thread ever reads it as true.
+     */
+    private static boolean stopping = false;
+    /**
      * True when the one and only shutdown hook is enabled. Volatile: another shutdown hook
      * reads it as the JVM exits (PF-189, see {@link #shutdownHookEnabled()}).
      */
@@ -867,7 +872,12 @@ public class Play {
     public static synchronized void stop() {
         if (started) {
             Logger.trace("Stopping the play application");
-            pluginCollection.onApplicationStop();
+            stopping = true;
+            try {
+                pluginCollection.onApplicationStop();
+            } finally {
+                stopping = false;
+            }
             started = false;
             Caches.stop();
             Router.lastLoading = 0L;
@@ -1001,6 +1011,13 @@ public class Play {
     }
 
     private static synchronized void detectChangesLocked() {
+        // PF-262: an @OnApplicationStop job is an invocation, so it gets here from stop(). What made start()
+        // stop the application may still show as a change, because the path hash changes with the class loader,
+        // which start() replaces after stop(): starting again from here stopped again, without end. At a
+        // shutdown, it started the application that was to end.
+        if (stopping) {
+            return;
+        }
         try {
             pluginCollection.beforeDetectingChanges();
             if (!pluginCollection.detectClassesChange()) {
