@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -68,6 +69,16 @@ public class H2ShutdownTest {
             + "            try { Thread.sleep(60_000); } catch (InterruptedException ignored) { }\n"
             + "        }\n"
             + "    }\n";
+
+    private final List<Process> servers = new ArrayList<>();
+
+    /** A case that fails before its stop would leave its JVM running. */
+    @AfterEach
+    public void endTheServers() throws InterruptedException {
+        for (Process server : servers) {
+            server.destroyForcibly().waitFor();
+        }
+    }
 
     @Test
     @DisabledOnOs(value = OS.WINDOWS, disabledReason = SIGTERM_ONLY)
@@ -335,13 +346,15 @@ public class H2ShutdownTest {
     }
 
     /** play.server.Server on [app], as a Gradle task starts it from the working copy, with [jvmArgs] before the classpath. */
-    private static Process server(File app, int port, String... jvmArgs) throws IOException {
+    private Process server(File app, int port, String... jvmArgs) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(java(), "--enable-native-access=ALL-UNNAMED",
                 "-DPLAY_SECRET=" + SECRET, "-Dapplication.path=" + app.getAbsolutePath(),
                 JUL_MANAGER, "-Dlog4j2.shutdownHookEnabled=false"));
         cmd.addAll(List.of(jvmArgs));
         cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), Server.class.getName(), "--http.port=" + port));
-        return new ProcessBuilder(cmd).directory(app).redirectErrorStream(true).redirectOutput(console(app)).start();
+        Process server = new ProcessBuilder(cmd).directory(app).redirectErrorStream(true).redirectOutput(console(app)).start();
+        servers.add(server);
+        return server;
     }
 
     /**
