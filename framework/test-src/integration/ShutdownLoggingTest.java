@@ -22,6 +22,7 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -71,6 +72,32 @@ public class ShutdownLoggingTest {
 
     private static final Path FRAMEWORK = Path.of(System.getProperty("user.dir"));
 
+    private final List<Process> servers = new ArrayList<>();
+
+    private File startedBundle;
+
+    /** A case that fails before its stop would leave its JVM running. */
+    @AfterEach
+    public void endTheServers() throws Exception {
+        for (Process server : servers) {
+            server.destroyForcibly().waitFor();
+        }
+        if (startedBundle == null) {
+            return;
+        }
+        // the launcher's stop removes it, so it is there only when the case did not get that far
+        File pid = new File(startedBundle, "server.pid");
+        if (WINDOWS && pid.exists()) {
+            // a pid of Git Bash's there, which is no pid to Windows
+            launch(startedBundle, "stop");
+        } else if (pid.exists()) {
+            ProcessHandle.of(Long.parseLong(read(pid).trim())).ifPresent(server -> {
+                server.destroyForcibly();
+                server.onExit().join();
+            });
+        }
+    }
+
     @Test
     public void aBundleKeepsWhatTheApplicationLogsWhileItStops(@TempDir File bundle) throws Exception {
         scratchApp(bundle);
@@ -90,6 +117,7 @@ public class ShutdownLoggingTest {
         Files.writeString(bundle.toPath().resolve(".classpath"), String.join("\n", classpath) + "\n");
 
         int port = freePort();
+        startedBundle = bundle;
         String start = launch(bundle, "start", "--http.port=" + port);
         assertThat(start).contains("is started");
         File systemOut = new File(bundle, "logs/system.out");
@@ -204,7 +232,7 @@ public class ShutdownLoggingTest {
      * Play1Plugin.kt), in its order: the AOT option, the logging properties every launcher sets,
      * then the application's own flags, and a classpath without directories.
      */
-    private static Process gradleStart(File app, File playJar, List<String> classpath, int port, File console,
+    private Process gradleStart(File app, File playJar, List<String> classpath, int port, File console,
             String... aot) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(
             java(),
@@ -225,7 +253,9 @@ public class ShutdownLoggingTest {
         Files.createDirectories(console.getParentFile().toPath());
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(app).redirectErrorStream(true).redirectOutput(console);
         pb.environment().put("PLAY_SECRET", SECRET);
-        return pb.start();
+        Process server = pb.start();
+        servers.add(server);
+        return server;
     }
 
     /** SIGTERM, as playStop and playAotGen send it, and wait for the JVM to end. */
@@ -250,7 +280,7 @@ public class ShutdownLoggingTest {
      * A precompiled application whose log4j2 configuration is not a name log4j looks for on its
      * own, and which, as a production application's does, asks for its appenders to outlive log4j's shutdown hook.
      */
-    private static void scratchApp(File app) throws Exception {
+    private void scratchApp(File app) throws Exception {
         write(app, "conf/application.conf", "application.name=shutdown-logging\napplication.mode=prod\n"
                 + "application.secret=${PLAY_SECRET}\napplication.log.path=/log4j2-prod.xml\n");
         write(app, "conf/log4j2-prod.xml", String.join("\n",
@@ -295,7 +325,7 @@ public class ShutdownLoggingTest {
      * Run {@code play.server.Server} on {@code app} as a Gradle task does from the working copy
      * (this suite's classpath, with the logging properties every launcher sets) and return its console.
      */
-    private static String workingCopyServer(File app, int exitCode, String... jvmArgs) throws Exception {
+    private String workingCopyServer(File app, int exitCode, String... jvmArgs) throws Exception {
         File console = new File(app, "server.out");
         List<String> cmd = new ArrayList<>(List.of(java(), "--enable-native-access=ALL-UNNAMED",
                 "-DPLAY_SECRET=" + SECRET, "-Dapplication.path=" + app.getAbsolutePath(),
@@ -303,6 +333,7 @@ public class ShutdownLoggingTest {
         cmd.addAll(List.of(jvmArgs));
         cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), Server.class.getName()));
         Process p = new ProcessBuilder(cmd).directory(app).redirectErrorStream(true).redirectOutput(console).start();
+        servers.add(p);
         assertThat(p.waitFor(120, TimeUnit.SECONDS)).as("the JVM ended; console:%n%s", read(console)).isTrue();
         assertThat(p.exitValue()).as("exit code; console:%n%s", read(console)).isEqualTo(exitCode);
         return read(console);
