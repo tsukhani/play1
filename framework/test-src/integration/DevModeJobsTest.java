@@ -305,18 +305,23 @@ public class DevModeJobsTest {
             "-Dplay.stopFile=" + new File(app, "server.stop").getAbsolutePath(),
             "-cp", System.getProperty("java.class.path"), Server.class.getName(), "--http.port=" + port);
         Process server = new ProcessBuilder(cmd).directory(app).redirectErrorStream(true).redirectOutput(console(app)).start();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
-        while (System.nanoTime() < deadline) {
-            assertThat(server.isAlive()).as("the JVM is running; console:%n%s", head(app)).isTrue();
-            try {
-                assertThat(get(app)).isEqualTo("ok");
-                return server;
-            } catch (IOException notYet) {
-                Thread.sleep(100);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
+            while (System.nanoTime() < deadline) {
+                assertThat(server.isAlive()).as("the JVM is running; console:%n%s", head(app)).isTrue();
+                try {
+                    assertThat(get(app)).isEqualTo("ok");
+                    return server;
+                } catch (IOException notYet) {
+                    Thread.sleep(100);
+                }
             }
+            throw new AssertionError("GET / never answered; console:\n" + head(app));
+        } catch (Throwable t) {
+            // the case's own finally is not reached: a start that hangs would leave its JVM running
+            server.destroyForcibly().waitFor();
+            throw t;
         }
-        server.destroyForcibly().waitFor();
-        throw new AssertionError("GET / never answered; console:\n" + head(app));
     }
 
     private static String get(File app) throws Exception {
