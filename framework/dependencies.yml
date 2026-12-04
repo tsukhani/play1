@@ -28,7 +28,7 @@ require:    &allDependencies
     - com.sun.mail -> jakarta.mail 2.0.2
     - jakarta.inject -> jakarta.inject-api 2.0.1
     - jakarta.validation -> jakarta.validation-api 3.1.1
-    - jaxen -> jaxen 2.0.6
+    - jaxen -> jaxen 2.1.0
     # PF-63: javax.cache (JSR-107) API. Used at runtime by hibernate-jcache;
     # transitiveDependencies: false means it must be listed explicitly.
     # Without it, Hibernate's JCacheRegionFactory fails at boot with
@@ -260,7 +260,7 @@ require:    &allDependencies
     - com.squareup.okhttp3 -> okhttp-sse 5.5.1
     - com.squareup.okio -> okio 3.18.2
     - com.squareup.okio -> okio-jvm 3.18.2
-    - org.jetbrains.kotlin -> kotlin-stdlib 2.4.21
+    - org.jetbrains.kotlin -> kotlin-stdlib 2.5.0
 
 # Default repositories, used for all projects
 repositories:
