@@ -47,6 +47,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import static integration.Http2WebSocketFunctionalTest.SESSION_COOKIE;
+import static integration.Http2WebSocketFunctionalTest.sessionCookie;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -162,6 +164,36 @@ public class Http3WebSocketFunctionalTest {
         }
     }
 
+    @Test
+    void sessionCookieInASecondCookieFieldIsRestored() throws Exception {
+        // PF-263: RFC 9114 section 4.2.1 lets a client send each cookie as a field of its own,
+        // as HTTP/2 does; the WebSocket must see every field.
+        assertSessionSocketSees("user=pf263 cookies=[" + SESSION_COOKIE + ", other]",
+                "other=1", sessionCookie("pf263"));
+    }
+
+    @Test
+    void cookiesInOneFieldAreReadAsBefore() throws Exception {
+        assertSessionSocketSees("user=pf263 cookies=[" + SESSION_COOKIE + ", other]",
+                "other=1; " + sessionCookie("pf263"));
+    }
+
+    @Test
+    void noCookieFieldGivesAnEmptySession() throws Exception {
+        assertSessionSocketSees("user=null cookies=[]");
+    }
+
+    private static void assertSessionSocketSees(String expected, String... cookieFields) throws Exception {
+        Connection conn = new Connection();
+        try {
+            Recorder rec = conn.openWebSocket("/wsSession", cookieFields);
+            assertEquals(200, rec.status.get(5, TimeUnit.SECONDS));
+            assertEquals(expected, rec.text.poll(5, TimeUnit.SECONDS));
+        } finally {
+            conn.close();
+        }
+    }
+
     // ~~~~~~~~~~~ client plumbing
 
     /** One QUIC connection plus the request stream carrying the WebSocket. */
@@ -210,8 +242,11 @@ public class Http3WebSocketFunctionalTest {
                     .get(5, TimeUnit.SECONDS);
         }
 
-        /** Send the RFC 9220 Extended CONNECT and return the recorder bound to the stream. */
-        Recorder openWebSocket(String path) throws Exception {
+        /**
+         * Send the RFC 9220 Extended CONNECT and return the recorder bound to the stream. Each
+         * of {@code cookieFields} goes out as a {@code cookie} field of its own.
+         */
+        Recorder openWebSocket(String path, String... cookieFields) throws Exception {
             Recorder recorder = new Recorder();
             stream = Http3.newRequestStream(quicChannel, new ChannelInitializer<QuicStreamChannel>() {
                 @Override
@@ -240,6 +275,9 @@ public class Http3WebSocketFunctionalTest {
                     .authority(HOST + ":" + PORT)
                     .path(path)
                     .protocol("websocket");
+            for (String cookie : cookieFields) {
+                headers.add("cookie", cookie);
+            }
 
             // Deliberately no SHUTDOWN_OUTPUT (unlike Http3FunctionalTest): the send side stays
             // open for the life of the WebSocket.

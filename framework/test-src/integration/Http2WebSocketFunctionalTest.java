@@ -1,6 +1,7 @@
 package integration;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -47,6 +48,10 @@ import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import play.Play;
+import play.libs.Crypto;
+import play.mvc.CookieDataCodec;
+import play.mvc.Scope;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -178,6 +183,49 @@ public class Http2WebSocketFunctionalTest {
         }
     }
 
+    /** PF-263: the session cookie's name, as {@code CookieSessionStore} reads it. */
+    static final String SESSION_COOKIE = Scope.COOKIE_PREFIX + "_SESSION";
+
+    /**
+     * PF-263: a session cookie holding {@code user}, signed as {@code CookieSessionStore} signs
+     * one, so that the server restores it. The suite's server runs in this JVM.
+     */
+    static String sessionCookie(String user) throws Exception {
+        String data = CookieDataCodec.encode(Map.of("user", user));
+        return SESSION_COOKIE + "=" + Crypto.sign(data, Play.secretKey.getBytes()) + "-" + data;
+    }
+
+    @Test
+    void sessionCookieInASecondCookieFieldIsRestored() throws Exception {
+        // PF-263: HTTP/2 lets a client send each cookie as a field of its own (RFC 9113 section
+        // 8.2.3), and a browser sends the oldest cookie first, so the session's is often not the
+        // first field. The WebSocket must see every field, as an ordinary h2 request does.
+        assertSessionSocketSees("user=pf263 cookies=[" + SESSION_COOKIE + ", other]",
+                "other=1", sessionCookie("pf263"));
+    }
+
+    @Test
+    void cookiesInOneFieldAreReadAsBefore() throws Exception {
+        assertSessionSocketSees("user=pf263 cookies=[" + SESSION_COOKIE + ", other]",
+                "other=1; " + sessionCookie("pf263"));
+    }
+
+    @Test
+    void noCookieFieldGivesAnEmptySession() throws Exception {
+        assertSessionSocketSees("user=null cookies=[]");
+    }
+
+    private static void assertSessionSocketSees(String expected, String... cookieFields) throws Exception {
+        Connection conn = new Connection();
+        try {
+            Recorder rec = conn.openWebSocket("/wsSession", cookieFields);
+            assertEquals(200, rec.status.get(5, TimeUnit.SECONDS));
+            assertEquals(expected, rec.text.poll(5, TimeUnit.SECONDS));
+        } finally {
+            conn.close();
+        }
+    }
+
     @Test
     void plainRequestsStillWorkOnTheSameConnection() throws Exception {
         Connection conn = new Connection();
@@ -267,8 +315,11 @@ public class Http2WebSocketFunctionalTest {
                     .open().get(5, TimeUnit.SECONDS);
         }
 
-        /** Send the RFC 8441 Extended CONNECT and return the recorder bound to the stream. */
-        Recorder openWebSocket(String path) throws Exception {
+        /**
+         * Send the RFC 8441 Extended CONNECT and return the recorder bound to the stream. Each
+         * of {@code cookieFields} goes out as a {@code cookie} field of its own.
+         */
+        Recorder openWebSocket(String path, String... cookieFields) throws Exception {
             Recorder recorder = new Recorder();
             stream = newWebSocketStream(recorder);
 
@@ -280,6 +331,9 @@ public class Http2WebSocketFunctionalTest {
             // Http2Headers has no typed protocol() accessor, unlike Http3Headers.
             headers.set(Http2Headers.PseudoHeaderName.PROTOCOL.value(), "websocket");
             headers.set("sec-websocket-version", "13");
+            for (String cookie : cookieFields) {
+                headers.add("cookie", cookie);
+            }
 
             // No endStream: the stream stays open in both directions for the socket's lifetime.
             stream.writeAndFlush(new DefaultHttp2HeadersFrame(headers));

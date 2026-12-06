@@ -5,6 +5,7 @@ POST    /post-json                 TestController.postJson
 GET     /redirect                  TestController.redirect
 GET     /json                      TestController.json
 WS      /wsEcho                    EchoSocket.echo
+WS      /wsSession                 SessionSocket.whoami
 GET     /events                    TestController.events
 GET     /benchSse                  TestController.benchSse
 GET     /sseIdle                   TestController.sseIdle

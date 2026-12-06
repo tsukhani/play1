@@ -116,11 +116,27 @@ public abstract class ExtendedConnectWebSocketHandler extends ChannelInboundHand
         // that follow are WebSocket frames, not content.
         FullHttpRequest synthetic = new DefaultFullHttpRequest(
                 HttpVersion.HTTP_1_1, HttpMethod.GET, path.toString(), Unpooled.EMPTY_BUFFER);
+        // PF-263: h2 and h3 let a client send each cookie as a field of its own, and require the
+        // fields to be joined with "; " before they reach an HTTP/1.x context (RFC 9113 section
+        // 8.2.3, RFC 9114 section 4.2.1), which this request is. Netty's frame-to-HttpObject codecs
+        // join them for every other h2 and h3 request, but this one never passes through them, and
+        // PlayHandler.getCookies reads the first cookie header only: a session cookie sent after
+        // another cookie was lost.
+        StringBuilder cookie = null;
         for (Map.Entry<CharSequence, CharSequence> header : headers) {
             CharSequence name = header.getKey();
             if (name.length() > 0 && name.charAt(0) != ':') {
-                synthetic.headers().add(name, header.getValue());
+                if (HttpHeaderNames.COOKIE.contentEqualsIgnoreCase(name)) {
+                    cookie = cookie == null
+                            ? new StringBuilder(header.getValue())
+                            : cookie.append("; ").append(header.getValue());
+                } else {
+                    synthetic.headers().add(name, header.getValue());
+                }
             }
+        }
+        if (cookie != null) {
+            synthetic.headers().set(HttpHeaderNames.COOKIE, cookie.toString());
         }
         synthetic.headers().set(HttpHeaderNames.HOST, authority);
 
