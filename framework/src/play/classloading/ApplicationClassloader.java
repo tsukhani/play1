@@ -7,6 +7,10 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.annotation.Annotation;
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.FieldModel;
+import java.lang.constant.ConstantDesc;
 import java.lang.instrument.ClassDefinition;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -172,16 +176,6 @@ public class ApplicationClassloader extends ClassLoader {
             if (applicationClass.isDefinable()) {
                 return applicationClass.javaClass;
             }
-            // PF-186: a package-info read from tmp/bytecode is defined without being compiled, so
-            // isDefinable() never holds for it, and the check at the top leaves package-info names
-            // out. getAllClasses comes back to it after a class of its package has defined it
-            // through loadPackage, and defining its package or the class a second time throws.
-            if (!applicationClass.isClass()) {
-                Class<?> loaded = findLoadedClass(name);
-                if (loaded != null) {
-                    return loaded;
-                }
-            }
             // Hibernate's ByteBuddy asks for a proxy's name (models.Order$HibernateProxy$...) before it makes
             // the proxy, and getJava gives any name of that shape Order.java. Compiling the file again for it
             // emitted no such class, and cost a javac task per proxied entity at every start and restart,
@@ -191,11 +185,24 @@ public class ApplicationClassloader extends ClassLoader {
                 Play.classes.classes.remove(name);
                 return null;
             }
-            byte[] bc = BytecodeCache.getBytecode(name, applicationClass.javaSource);
-
             if (Logger.isTraceEnabled()) {
                 Logger.trace("Compiling code for %s", name);
             }
+
+            // PF-266: javac copies a constant into each class that reads it, so a class's bytes change with a source
+            // that is not its own, and the cache keeps each class by what javac gave it. The start's compile gives
+            // every class its bytes; a class loaded before that compile, such as an application's plugin, is
+            // compiled here first, and its package's package-info with it, which loadPackage would compile alone.
+            if (applicationClass.javaByteCode == null) {
+                ApplicationClass packageInfo = applicationClass.isClass() ? Play.classes.getApplicationClass(packageInfoOf(name)) : null;
+                Play.classes.compiler().compile(packageInfo == null || packageInfo.javaByteCode != null
+                        ? new String[] { name } : new String[] { name, packageInfo.name });
+                if (applicationClass.javaByteCode == null) {
+                    Play.classes.classes.remove(name);
+                    return null;
+                }
+            }
+            byte[] bc = BytecodeCache.getBytecode(name, applicationClass.javaByteCode);
 
             if (!applicationClass.isClass()) {
                 definePackage(applicationClass.getPackage(), null, null, null, null, null, null, null);
@@ -210,13 +217,6 @@ public class ApplicationClassloader extends ClassLoader {
                 if (!applicationClass.isClass()) {
                     applicationClass.javaPackage = applicationClass.javaClass.getPackage();
                 }
-                // PF-186: the cache answers only for the source as it is now, so the file is as new as
-                // these bytes. Record that as compiled() does, or detectChanges takes the class for
-                // edited on the next request. Only a package-info gets here uncompiled: getAllClasses
-                // compiles every other class first, and its stamp is left alone.
-                if (applicationClass.timestamp == 0L) {
-                    applicationClass.timestamp = applicationClass.javaFile.lastModified();
-                }
 
                 if (Logger.isTraceEnabled()) {
                     Logger.trace("%sms to load class %s from cache", System.currentTimeMillis() - start, name);
@@ -224,23 +224,20 @@ public class ApplicationClassloader extends ClassLoader {
 
                 return applicationClass.javaClass;
             }
-            if (applicationClass.javaByteCode != null || applicationClass.compile() != null) {
-                applicationClass.enhance();
-                applicationClass.javaClass = defineClass(applicationClass.name, applicationClass.enhancedByteCode, 0,
-                        applicationClass.enhancedByteCode.length, protectionDomain);
-                BytecodeCache.cacheBytecode(applicationClass.enhancedByteCode, name, applicationClass.javaSource);
-                resolveClass(applicationClass.javaClass);
-                if (!applicationClass.isClass()) {
-                    applicationClass.javaPackage = applicationClass.javaClass.getPackage();
-                }
-
-                if (Logger.isTraceEnabled()) {
-                    Logger.trace("%sms to load class %s", System.currentTimeMillis() - start, name);
-                }
-
-                return applicationClass.javaClass;
+            applicationClass.enhance();
+            applicationClass.javaClass = defineClass(applicationClass.name, applicationClass.enhancedByteCode, 0,
+                    applicationClass.enhancedByteCode.length, protectionDomain);
+            BytecodeCache.cacheBytecode(applicationClass.enhancedByteCode, name, applicationClass.javaByteCode);
+            resolveClass(applicationClass.javaClass);
+            if (!applicationClass.isClass()) {
+                applicationClass.javaPackage = applicationClass.javaClass.getPackage();
             }
-            Play.classes.classes.remove(name);
+
+            if (Logger.isTraceEnabled()) {
+                Logger.trace("%sms to load class %s", System.currentTimeMillis() - start, name);
+            }
+
+            return applicationClass.javaClass;
         }
         return null;
     }
@@ -251,20 +248,20 @@ public class ApplicationClassloader extends ClassLoader {
     }
 
     private void loadPackage(String className) {
-        // find the package class name
+        String packageInfo = packageInfoOf(className);
+        if (this.findLoadedClass(packageInfo) == null) {
+            this.loadApplicationClass(packageInfo);
+        }
+    }
+
+    /** The name of the package-info of a class's package. */
+    private static String packageInfoOf(String className) {
         int symbol = className.indexOf('$');
         if (symbol > -1) {
             className = className.substring(0, symbol);
         }
         symbol = className.lastIndexOf('.');
-        if (symbol > -1) {
-            className = className.substring(0, symbol) + ".package-info";
-        } else {
-            className = "package-info";
-        }
-        if (this.findLoadedClass(className) == null) {
-            this.loadApplicationClass(className);
-        }
+        return symbol > -1 ? className.substring(0, symbol) + ".package-info" : "package-info";
     }
 
     /**
@@ -358,8 +355,10 @@ public class ApplicationClassloader extends ClassLoader {
     public void detectChanges() throws RestartNeededException {
         // Now check for file modification
         List<ApplicationClass> modifieds = new ArrayList<>();
+        Map<ApplicationClass, Map<String, ConstantDesc>> constantsBefore = new HashMap<>();
         for (ApplicationClass applicationClass : Play.classes.all()) {
             if (applicationClass.timestamp < applicationClass.javaFile.lastModified()) {
+                constantsBefore.put(applicationClass, constants(applicationClass.javaByteCode));
                 applicationClass.refresh();
                 modifieds.add(applicationClass);
             }
@@ -373,6 +372,18 @@ public class ApplicationClassloader extends ClassLoader {
             // in a large application, where ECJ's took about 2.
             Play.classes.compiler().compile(modifiedWithDependencies.stream().map(c -> c.name).toArray(String[]::new));
         }
+        // PF-266: javac copied each constant into the classes that read it, which this reload does not compile, and
+        // their bytes say nothing of where a value came from. So every class is compiled again, as at a JVM's start.
+        for (Map.Entry<ApplicationClass, Map<String, ConstantDesc>> before : constantsBefore.entrySet()) {
+            Map<String, ConstantDesc> after = constants(before.getKey().javaByteCode);
+            for (Map.Entry<String, ConstantDesc> constant : before.getValue().entrySet()) {
+                if (!constant.getValue().equals(after.get(constant.getKey()))) {
+                    Play.classes.clear();
+                    throw new RestartNeededException("Constant " + before.getKey().name + "." + constant.getKey()
+                            + " changed: every class is compiled again");
+                }
+            }
+        }
         List<ClassDefinition> newDefinitions = new ArrayList<>();
         boolean dirtySig = false;
         for (ApplicationClass applicationClass : modifiedWithDependencies) {
@@ -385,7 +396,7 @@ public class ApplicationClassloader extends ClassLoader {
                 if (sigChecksum != applicationClass.sigChecksum) {
                     dirtySig = true;
                 }
-                BytecodeCache.cacheBytecode(applicationClass.enhancedByteCode, applicationClass.name, applicationClass.javaSource);
+                BytecodeCache.cacheBytecode(applicationClass.enhancedByteCode, applicationClass.name, applicationClass.javaByteCode);
                 // Audit M6: ClassDefinition's constructor NPEs on a null Class. javaClass
                 // is null for classes that were re-added to modifiedWithDependencies before
                 // ever being defineClass'd in this classloader (rare reload-cycle interleaving).
@@ -440,6 +451,18 @@ public class ApplicationClassloader extends ClassLoader {
             }
             throw new RestartNeededException("Path has changed");
         }
+    }
+
+    /** The values of a class's constant fields, by field name: none for a class not compiled. */
+    private static Map<String, ConstantDesc> constants(byte[] javaByteCode) {
+        Map<String, ConstantDesc> constants = new HashMap<>();
+        if (javaByteCode != null) {
+            for (FieldModel field : ClassFile.of().parse(javaByteCode).fields()) {
+                field.findAttribute(Attributes.constantValue()).ifPresent(
+                        value -> constants.put(field.fieldName().stringValue(), value.constant().constantValue()));
+            }
+        }
+        return constants;
     }
 
     /**
@@ -506,8 +529,9 @@ public class ApplicationClassloader extends ClassLoader {
                             all.addAll(getAllClasses(virtualFile));
                         }
                         List<String> classNames = new ArrayList<>();
+                        // PF-266: package-infos too, as the cache is keyed by javac's output and each would be a compile of its own
                         for (ApplicationClass applicationClass : all) {
-                            if (applicationClass != null && !applicationClass.compiled && applicationClass.isClass()) {
+                            if (applicationClass != null && !applicationClass.compiled) {
                                 classNames.add(applicationClass.name);
                             }
                         }

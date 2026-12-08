@@ -71,6 +71,23 @@ public class BytecodeCache {
      * @return The bytecode
      */
     public static byte[] getBytecode(String name, String source) {
+        return read(name, hash(source));
+    }
+
+    /**
+     * PF-266: the enhanced bytes of an application class, if they were made from this output of javac. javac copies
+     * a constant into each class that reads it, so the class's own source does not tell its bytes: they change with
+     * the source that declares the constant too.
+     *
+     * @param name The class name
+     * @param javaByteCode What javac gave the class, before any enhancer
+     * @return The enhanced bytecode, or null
+     */
+    public static byte[] getBytecode(String name, byte[] javaByteCode) {
+        return read(name, hash(javaByteCode));
+    }
+
+    private static byte[] read(String name, String expectedHash) {
         try {
             if (!Play.initialized || Play.tmpDir == null || !Play.configuration.getProperty("play.bytecodeCache", "true").equals("true")) {
                 return null;
@@ -102,9 +119,9 @@ public class BytecodeCache {
                     Logger.warn("Bytecode cache file truncated for %s; ignoring", name);
                     return null;
                 }
-                if (!hash(source).contentEquals(hash)) {
+                if (!expectedHash.contentEquals(hash)) {
                     if (Logger.isTraceEnabled()) {
-                        Logger.trace("Bytecode too old (%s != %s)", hash, hash(source));
+                        Logger.trace("Bytecode too old (%s != %s)", hash, expectedHash);
                     }
                     return null;
                 }
@@ -134,6 +151,21 @@ public class BytecodeCache {
      * @param source The corresponding source
      */
     public static void cacheBytecode(byte[] byteCode, String name, String source) {
+        write(byteCode, name, hash(source));
+    }
+
+    /**
+     * PF-266: cache the enhanced bytes of an application class, under the output of javac they were made from.
+     *
+     * @param byteCode The enhanced bytecode
+     * @param name The class name
+     * @param javaByteCode What javac gave the class, before any enhancer
+     */
+    public static void cacheBytecode(byte[] byteCode, String name, byte[] javaByteCode) {
+        write(byteCode, name, hash(javaByteCode));
+    }
+
+    private static void write(byte[] byteCode, String name, String hash) {
         try {
             if (!Play.initialized || Play.tmpDir == null || Play.readOnlyTmp || !Play.configuration.getProperty("play.bytecodeCache", "true").equals("true")) {
                 return;
@@ -145,7 +177,7 @@ public class BytecodeCache {
             File part = File.createTempFile(f.getName(), ".part", f.getParentFile());
             try {
                 try (FileOutputStream fos = new FileOutputStream(part)) {
-                    fos.write(hash(source).getBytes(UTF_8));
+                    fos.write(hash.getBytes(UTF_8));
                     fos.write(0);
                     fos.write(byteCode);
                 }
@@ -177,6 +209,11 @@ public class BytecodeCache {
      * To efficiently track source code modifications.
      */
     static String hash(String text) {
+        return hash(text.getBytes(UTF_8));
+    }
+
+    /** The hash of these bytes, with what else decides the enhanced bytes: Play's version, the plugins and javac. */
+    static String hash(byte[] content) {
         try {
             StringBuilder plugins = new StringBuilder();
             for(PlayPlugin plugin : Play.pluginCollection.getEnabledPlugins()) {
@@ -184,7 +221,8 @@ public class BytecodeCache {
             }
             MessageDigest messageDigest = MessageDigest.getInstance("MD5");
             messageDigest.reset();
-            messageDigest.update((Play.version + plugins + compiler() + text).getBytes(UTF_8));
+            messageDigest.update((Play.version + plugins + compiler()).getBytes(UTF_8));
+            messageDigest.update(content);
             byte[] digest = messageDigest.digest();
             StringBuilder builder = new StringBuilder();
             for (int i = 0; i < digest.length; ++i) {
