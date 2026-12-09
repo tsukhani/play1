@@ -231,7 +231,13 @@ h3. <a name="gradle-queue">How the JVMs share the classes</a>
 
 Gradle deals the classes to the JVMs in turn, and each JVM runs the classes it was dealt only once the deal is over. Left at that, a JVM that drew a few long classes would still be working long after the others had finished. So the JVMs share one queue instead: each JVM offers the classes it was dealt, and each takes the next waiting class, whoever was dealt it, as soon as it is free. The run ends when its last class does.
 
-A class waiting in the queue is taken in this order: first the classes with no recorded time, in name order, then the others, longest first. Each class's time is kept under @build/play/test-queue@, so the order improves after the first run. @gradle clean@ removes the times, and the next run takes the classes in name order again.
+A class waiting in the queue is taken in this order: first the classes with no recorded time, in name order, then the others, longest first. Each class's time is kept in @.gradle/play/test-queue/durations@, in Gradle's project cache directory (@.gradle/@ in the application, unless the build names another with @--project-cache-dir@), so the order improves after the first run and stays after @gradle clean@. Each checkout or worktree of the application has a @.gradle/@, and so times, of its own. A CI job that wipes its workspace keeps them only when it keeps @.gradle/@, as one commonly does for the configuration cache. To start the times afresh, delete @.gradle/play/test-queue@. Play 1.13.130 kept them under @build/play/test-queue@, and the first run with a later version moves them.
+
+Each run ends with a line that says how many of its classes had a recorded time, which a CI log shows:
+
+bc. Test queue: 961 of 973 classes had a recorded time (.gradle/play/test-queue/durations)
+
+A run in which none had one, such as the first after a CI job lost @.gradle/@, says @0 of 973@ and took its classes in name order.
 
 A class runs in one JVM from start to end, and @play.test.jvm@ names that JVM. What @--tests@ selects in a class is what runs of it, in whichever JVM takes it. Reports and the build's result are as before.
 

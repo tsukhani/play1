@@ -17,6 +17,7 @@ import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.logging.Logger
+import org.gradle.api.logging.Logging
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.api.provider.ListProperty
@@ -38,6 +39,9 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.kotlin.dsl.create
@@ -574,8 +578,9 @@ class Play1Plugin : Plugin<Project> {
      * source: a template or a fixture is no class file Gradle would see change. certs/.env is one
      * too; an environment variable is not, so a build that changes only one reruns with --rerun.
      * PF-264: Gradle deals the classes to the JVMs in turn, and each runs its share only once the
-     * deal is over, so the JVMs share one queue instead, in build/play/test-queue, and each takes
-     * the waiting class that took longest last time as soon as it frees (play.test.TestQueue).
+     * deal is over, so the JVMs share one queue instead, and each takes the waiting class that took
+     * longest last time as soon as it frees (play.test.TestQueue). PF-267: the queue, with the
+     * classes' times, is in Gradle's project cache directory, which a clean build leaves alone.
      */
     private fun configureTestTask(project: Project, ext: Play1Extension) {
         val appDir = project.projectDir
@@ -591,8 +596,14 @@ class Play1Plugin : Plugin<Project> {
                 }
             }
         }
-        // PF-264: the JVMs share one queue of the classes, in build/ like the AOT cache
-        val testQueue = project.layout.buildDirectory.dir("play/test-queue")
+        // PF-264: the JVMs share one queue of the classes. PF-267: not in build/, where a clean
+        // build or a CI workspace wipe took the classes' times with it and the next run took its
+        // classes in name order, but where Gradle keeps the configuration cache. The queue an
+        // earlier plugin kept in build/ is carried over.
+        val settingsDir = project.layout.settingsDirectory.asFile
+        val testQueue = testQueueDir(project.gradle.startParameter.projectCacheDir ?: File(settingsDir, ".gradle"), project.path)
+        val oldTestQueue = project.layout.buildDirectory.dir("play/test-queue")
+        val testQueueHistory = File(testQueue, "durations").let { if (it.startsWith(settingsDir)) it.relativeTo(settingsDir) else it }
         project.tasks.named("test", Test::class.java).configure {
             useJUnitPlatform()
             testLogging.exceptionFormat = TestExceptionFormat.FULL
@@ -614,7 +625,7 @@ class Play1Plugin : Plugin<Project> {
             systemProperty(START_APPLICATION_PROPERTY, "true")
             jvmArgumentProviders.add(CommandLineArgumentProvider {
                 listOf("-Dplay.version=${playVersion.get()}", "-javaagent:${frameworkJar.get().asFile.absolutePath}",
-                    "-D$TEST_QUEUE_PROPERTY=${testQueue.get().asFile.absolutePath}")
+                    "-D$TEST_QUEUE_PROPERTY=${testQueue.absolutePath}")
             })
             // Not Gradle's own defaults for a test JVM, -Xmx512m and -ea, which no Play JVM has.
             // Gradle passes -Xmx512m whenever the task names no heap, and puts its -Xmx after every
@@ -633,11 +644,12 @@ class Play1Plugin : Plugin<Project> {
             // is left out, unless the framework is one from before PF-264: frameworkVersion is the
             // application's, not this plugin's, and such a framework's Jupiter runs them as before.
             doFirst {
-                prepareTestQueue(testQueue.get().asFile)
+                prepareTestQueue(testQueue, oldTestQueue.get().asFile)
                 if (hasTestQueueEngine(frameworkJar.get().asFile)) {
                     ((this as Test).options as JUnitPlatformOptions).excludeEngines(JUPITER_ENGINE)
                 }
             }
+            addTestListener(TestQueueSummary(testQueue, testQueueHistory.path))
         }
     }
 
@@ -1793,24 +1805,61 @@ internal fun hasTestQueueEngine(frameworkJar: File): Boolean =
     java.util.zip.ZipFile(frameworkJar).use { it.getEntry("play/test/QueueTestEngine.class") != null }
 
 /**
+ * PF-267: the test queue's directory in Gradle's project cache directory, under the project's
+ * path, so that two applications of one build keep a queue each, as each kept one in its build/.
+ */
+internal fun testQueueDir(projectCacheDir: File, projectPath: String): File =
+    File(projectCacheDir, (listOf("play") + projectPath.split(':').filter { it.isNotEmpty() } + "test-queue").joinToString("/"))
+
+/**
  * PF-264: readies the test queue's directory for a run of the test task. The classes' times that
  * the last run recorded in run/done go into `durations`, where the next run's JVMs read which
  * classes take longest, and run/ goes, so that a JVM of this run counts only this run's JVMs and
- * classes. A run that failed or was stopped still recorded the classes it finished.
+ * classes. A run that failed or was stopped still recorded the classes it finished. PF-267: the
+ * queue an earlier plugin kept in build/, [old], is merged in beneath the newer times and goes.
  */
-internal fun prepareTestQueue(dir: File) {
+internal fun prepareTestQueue(dir: File, old: File) {
     val times = sortedMapOf<String, String>()
-    fun read(line: String) {
+    for (queue in listOf(old, dir)) {
+        readQueueTimes(File(queue, "durations"), times)
+        File(queue, "run/done").listFiles()?.forEach { readQueueTimes(it, times) }
+    }
+    dir.mkdirs()
+    if (times.isNotEmpty()) File(dir, "durations").writeText(times.entries.joinToString("") { "${it.key}\t${it.value}\n" })
+    for (gone in listOf(File(dir, "run"), old)) {
+        if (gone.exists() && !gone.deleteRecursively()) throw GradleException("Cannot empty the test queue's directory $gone")
+    }
+}
+
+/** The `<class>\t<millis>` lines of a test queue's file, into [times]; none when it is missing. */
+private fun readQueueTimes(file: File, times: MutableMap<String, String>) {
+    if (!file.isFile) return
+    file.forEachLine { line ->
         val tab = line.indexOf('\t')
         if (tab > 0) times[line.substring(0, tab)] = line.substring(tab + 1).trim()
     }
-    val durations = File(dir, "durations")
-    if (durations.isFile) durations.forEachLine(action = ::read)
-    val run = File(dir, "run")
-    File(run, "done").listFiles()?.forEach { read(it.readText().trim()) }
-    dir.mkdirs()
-    if (times.isNotEmpty()) durations.writeText(times.entries.joinToString("") { "${it.key}\t${it.value}\n" })
-    if (run.exists() && !run.deleteRecursively()) throw GradleException("Cannot empty the test queue's directory $run")
+}
+
+/**
+ * PF-267: the line that ends a run of the test task, saying how many of the run's classes, those
+ * its JVMs published in run/classes, had a time in the history the run took them by. A run
+ * without one takes its classes in name order, which a CI log should show. Null when no JVM
+ * published a class: a framework from before PF-264 has no queue.
+ */
+internal fun testQueueSummary(dir: File, shownAs: String): String? {
+    val classes = File(dir, "run/classes").listFiles { file -> !file.name.startsWith(".") }
+        ?.mapNotNull { file -> file.useLines { it.firstOrNull() } }?.toSet().orEmpty()
+    if (classes.isEmpty()) return null
+    val times = mutableMapOf<String, String>()
+    readQueueTimes(File(dir, "durations"), times)
+    return "Test queue: ${classes.count { it in times }} of ${classes.size} classes had a recorded time ($shownAs)"
+}
+
+/** PF-267: logs [testQueueSummary] once the run's root suite ends, whether its tests passed or not. */
+internal class TestQueueSummary(private val dir: File, private val shownAs: String) : TestListener {
+    override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+        if (suite.parent == null) testQueueSummary(dir, shownAs)?.let { Logging.getLogger(TestQueueSummary::class.java).lifecycle(it) }
+    }
 }
 
 // PF-230: how many JVMs Gradle's test task runs the application's tests in, unless

@@ -9,6 +9,7 @@ import org.gradle.tooling.events.test.TestFailureResult
 import org.gradle.tooling.events.test.TestFinishEvent
 import org.gradle.tooling.events.test.TestSuccessResult
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -206,7 +207,57 @@ class TestJvmsTest {
         val pids = classes.map { Regex("""PF264 pid=(\d+)""").find(report(app, it))!!.groupValues[1] }.toSet()
         assertEquals(2, pids.size, "the JVMs that ran the classes: $pids")
         // each class's time, for the next run's order
-        assertEquals(7, File(app, "build/play/test-queue/run/done").list()!!.size)
+        assertEquals(7, File(app, ".gradle/play/test-queue/run/done").list()!!.size)
+    }
+
+    /**
+     * PF-267: the queue keeps the classes' times in Gradle's project cache directory, the
+     * application's .gradle/ here, which `gradle clean` and a CI workspace wipe that keeps .gradle/
+     * leave alone: the run after a clean still takes its classes longest first. The times an
+     * earlier plugin kept in build/ are carried over, and every run ends with a line saying how
+     * many of its classes had a time, also when the configuration cache is reused, as on a CI
+     * agent that keeps .gradle/ for it. One JVM, so the order the classes ran in is the queue's.
+     */
+    @Test
+    fun `the class times survive a clean build, and each run says how many of its classes had one`(@TempDir tmp: File) {
+        val app = app(tmp, conf = "")
+        val order = File(app, "pf267-order")
+        for ((name, millis) in listOf("AQuickTest" to 0, "ZSlowTest" to 1500)) write(app, "test/$name.java", """
+            import java.nio.file.*;
+            public class $name extends play.test.UnitTest {
+                @org.junit.jupiter.api.Test
+                public void runs() throws Exception {
+                    Thread.sleep($millis);
+                    Files.writeString(Path.of(play.Play.applicationPath.getPath(), "pf267-order"), "$name\n",
+                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                }
+            }
+        """.trimIndent())
+        fun run(vararg more: String): String = TestProject.runner(app, "test", "-PtestJvms=1", "--configuration-cache", *more).build().output
+        fun ranInOrder(): List<String> = order.readLines().also { order.delete() }
+        val line = "classes had a recorded time (.gradle/play/test-queue/durations)"
+
+        val cold = run()
+        assertTrue("Test queue: 0 of 2 $line" in cold, cold)
+        assertEquals(listOf("AQuickTest", "ZSlowTest"), ranInOrder(), "with no times, in name order")
+
+        TestProject.runner(app, "clean").build()
+        assertFalse(File(app, "build").exists())
+        val warm = run()
+        assertTrue("Reusing configuration cache." in warm, warm)
+        assertTrue("Test queue: 2 of 2 $line" in warm, warm)
+        assertEquals(listOf("ZSlowTest", "AQuickTest"), ranInOrder(), "after the clean, longest first")
+        assertTrue(File(app, ".gradle/play/test-queue/durations").isFile, "the application's own history")
+
+        // An earlier plugin's history, in build/, which says the reverse. A new plugin is a new
+        // classpath for the task, which then runs again: --rerun, since this plugin is the same.
+        File(app, ".gradle/play").deleteRecursively()
+        File(app, "build/play/test-queue").mkdirs()
+        File(app, "build/play/test-queue/durations").writeText("AQuickTest\t9000\nZSlowTest\t1\n")
+        val upgraded = run("--rerun")
+        assertTrue("Test queue: 2 of 2 $line" in upgraded, upgraded)
+        assertEquals(listOf("AQuickTest", "ZSlowTest"), ranInOrder(), "by the carried-over times")
+        assertFalse(File(app, "build/play/test-queue").exists(), "the earlier plugin's queue")
     }
 
     @Test

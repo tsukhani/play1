@@ -180,7 +180,7 @@ final class TestQueue {
             if (Files.exists(jvms.resolve(name + ".published"))) {
                 continue;
             }
-            // the JVMs of a run share the machine, whose build directory this is
+            // the JVMs of a run are forked on one machine, so a pid names one of them
             boolean alive = ProcessHandle.of(Long.parseLong(name)).map(ProcessHandle::isAlive).orElse(false);
             if (alive) {
                 return true;
@@ -233,7 +233,7 @@ final class TestQueue {
                 }
             }
         } catch (NoSuchFileException none) {
-            // the first run, or the first since `gradle clean`
+            // the first run, or the first since the queue's directory was deleted
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read " + file, e);
         }
