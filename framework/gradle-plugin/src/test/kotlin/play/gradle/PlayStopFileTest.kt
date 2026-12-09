@@ -31,6 +31,15 @@ class PlayStopFileTest {
     /** A JVM in place of Play's, and the files it watches and writes. */
     private class StandIn(val process: Process, val stopFile: File, val marker: File) : AutoCloseable {
         val hookRan get() = marker.isFile
+
+        /**
+         * Whether the JVM has ended, asked of the [Process] with time for its own record of the exit.
+         * A stop waits on the JVM's [ProcessHandle], and the [Process] marks the exit in a step that
+         * runs after that wait can return: on Linux `isAlive` read true right after the wait in 4 of
+         * 8,000 forced stops, and failed a CI run.
+         */
+        fun ended() = process.waitFor(5, TimeUnit.SECONDS)
+
         override fun close() {
             process.destroyForcibly().waitFor(30, TimeUnit.SECONDS)
         }
@@ -120,7 +129,7 @@ class PlayStopFileTest {
 
             val seconds = (System.nanoTime() - started) / 1e9
             assertTrue(seconds >= 2.0, "terminated after $seconds s, before the stop wait was out")
-            assertFalse(jvm.process.isAlive)
+            assertTrue(jvm.ended(), "the JVM outlived the stop")
             assertFalse(jvm.hookRan, "a forced terminate runs no shutdown hook, on any OS")
             assertFalse(jvm.stopFile.exists(), "the stop file outlived the stop")
             assertEquals(1, log.lines.size, "${log.lines}")
@@ -137,7 +146,7 @@ class PlayStopFileTest {
 
             assertEquals(PlayStop.TERMINATED, stopPlay(jvm.process.toHandle(), jvm.stopFile, throughFile = true, log.logger, waitSeconds = 2))
 
-            assertFalse(jvm.process.isAlive)
+            assertTrue(jvm.ended(), "the JVM outlived the stop")
             assertEquals(1, log.lines.size, "${log.lines}")
             assertTrue("was still stopping 2s after it took its stop file" in log.lines[0], log.lines[0])
         }
@@ -275,7 +284,7 @@ class PlayStopFileTest {
 
             assertTrue("did not take its stop file in 2s" in result.output, result.output)
             assertTrue("is stopped, by a forced terminate" in result.output, result.output)
-            assertFalse(jvm.process.isAlive)
+            assertTrue(jvm.ended(), "the JVM outlived the stop")
             assertFalse(File(tmp, "server.pid").exists())
             assertFalse(jvm.stopFile.exists())
         }
