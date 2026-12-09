@@ -123,6 +123,9 @@ class TestJvmsTest {
                 }
             """.trimIndent())
 
+            // The two static classes meet, so they run at once, in two JVMs: from the queue (PF-264)
+            // one JVM could otherwise run both, one after the other.
+            File(app, "build/pf230-meet").mkdirs()
             val all = TestProject.runner(app, "test").buildAndFail()
 
             assertTrue("~ Generated ephemeral PF230_SECRET for this test run" in all.output, all.output)
@@ -143,10 +146,67 @@ class TestJvmsTest {
             assertEquals(setOf("1", "2"), setOf(one.number, two.number), "play.test.jvm")
 
             // In one JVM the second class sees what the first set.
+            File(app, "build/pf230-meet").deleteRecursively()
             val shared = TestProject.runner(app, "test", "-PtestJvms=1", "--tests", "StaticOneTest", "--tests", "StaticTwoTest").buildAndFail()
             assertTrue("another class set it in this JVM ==> expected: <null> but was: <" in shared.output, shared.output)
             assertEquals(1, Regex("Static(One|Two)Test > ownsTheStaticAndItsServer\\(\\) FAILED").findAll(shared.output).count(), shared.output)
         }
+    }
+
+    /**
+     * PF-264: a JVM takes a class Gradle dealt to another as soon as it frees. The waiter, first in
+     * name order, waits for the six short classes. Gradle deals the seven in turn, and each JVM
+     * runs its share in the order its class orderer gives, name order here, so under the deal
+     * alone the waiter's JVM would start with it and its own short classes would wait behind it
+     * until the waiter gave up. From the queue the other JVM runs them.
+     */
+    @Test
+    fun `a JVM takes the classes another was dealt as soon as it frees`(@TempDir tmp: File) {
+        val app = app(tmp, conf = "")
+        File(app, "build.gradle.kts").appendText(
+            "\ntasks.test { systemProperty(\"junit.jupiter.testclass.order.default\", \"org.junit.jupiter.api.ClassOrderer\\\$ClassName\") }\n"
+        )
+        val marks = "new java.io.File(play.Play.applicationPath, \"build/pf264-marks\")"
+        write(app, "test/AWaiterTest.java", """
+            public class AWaiterTest extends play.test.UnitTest {
+                @org.junit.jupiter.api.Test
+                public void waitsForTheShortClasses() throws Exception {
+                    java.io.File marks = $marks;
+                    long end = System.currentTimeMillis() + 30_000;
+                    while (count(marks) < 6 && System.currentTimeMillis() < end) {
+                        Thread.sleep(50);
+                    }
+                    System.out.println("PF264 pid=" + ProcessHandle.current().pid());
+                    assertEquals(6, count(marks), "the short classes ran beside this one");
+                }
+                private static int count(java.io.File marks) {
+                    String[] names = marks.list();
+                    return names == null ? 0 : names.length;
+                }
+            }
+        """.trimIndent())
+        for (n in 1..6) write(app, "test/BShort${n}Test.java", """
+            public class BShort${n}Test extends play.test.UnitTest {
+                @org.junit.jupiter.api.Test
+                public void runs() throws Exception {
+                    Thread.sleep(200);
+                    java.io.File marks = $marks;
+                    marks.mkdirs();
+                    new java.io.File(marks, "BShort${n}Test").createNewFile();
+                    System.out.println("PF264 pid=" + ProcessHandle.current().pid());
+                }
+            }
+        """.trimIndent())
+
+        // under the configuration cache, which keeps the task's JUnit options for the run
+        TestProject.runner(app, "test", "--configuration-cache").build()
+
+        val classes = listOf("AWaiterTest") + (1..6).map { "BShort${it}Test" }
+        classes.forEach { assertPassed(app, it, 1) }
+        val pids = classes.map { Regex("""PF264 pid=(\d+)""").find(report(app, it))!!.groupValues[1] }.toSet()
+        assertEquals(2, pids.size, "the JVMs that ran the classes: $pids")
+        // each class's time, for the next run's order
+        assertEquals(7, File(app, "build/play/test-queue/run/done").list()!!.size)
     }
 
     @Test
@@ -386,6 +446,14 @@ class TestJvmsTest {
             public void ownsTheStaticAndItsServer() throws Exception {
                 assertNull(utils.Shared.owner, "another class set it in this JVM");
                 utils.Shared.owner = "$name";
+                java.io.File meet = new java.io.File(Play.applicationPath, "build/pf230-meet");
+                if (meet.isDirectory()) {
+                    new java.io.File(meet, "$name").createNewFile();
+                    long end = System.currentTimeMillis() + 30_000;
+                    while (meet.list().length < 2 && System.currentTimeMillis() < end) {
+                        Thread.sleep(20);
+                    }
+                }
                 String port = Play.configuration.getProperty("http.port");
                 HttpResponse<String> index = HttpClient.newHttpClient().send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/")).build(),

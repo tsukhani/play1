@@ -209,7 +209,7 @@ bc. %test.db=mem
 
 h2. <a name="gradle">Running the tests with Gradle, in JVMs of their own</a>
 
-Gradle's @test@ task runs the classes under @test/@ on the JUnit Platform, in JVMs of their own. Each JVM starts the application in @test@ mode, as @play test@ does, and runs its classes one at a time; Gradle hands the classes out to the JVMs. So a static field, a cache or a registry that one class sets is not seen by a class in another JVM, and with an in-memory @%test@ database, such as @%test.db.url=jdbc:h2:mem:play@, each JVM has a database of its own.
+Gradle's @test@ task runs the classes under @test/@ on the JUnit Platform, in JVMs of their own. Each JVM starts the application in @test@ mode, as @play test@ does, and runs its classes one at a time, taking the next one from a queue the JVMs share as soon as it is free (see "How the JVMs share the classes":#gradle-queue). So a static field, a cache or a registry that one class sets is not seen by a class in another JVM, and with an in-memory @%test@ database, such as @%test.db.url=jdbc:h2:mem:play@, each JVM has a database of its own.
 
 bc. ./gradlew test
 
@@ -226,6 +226,24 @@ bc. ./gradlew test -PtestJvms=8
 Each JVM starts the application once and has a heap of its own, so more JVMs take more memory. Gradle does not rerun the task when only the number changes; add @--rerun@ for that.
 
 The JVMs of a run compile the application once. The first to start compiles @app/@ and @test/@ and enhances the classes while the others wait, and they then take its classes from @tmp/@ instead of compiling them again, so a run of eight JVMs does not spend its first minute on eight identical compiles. This needs @tmp/@ to be writable and @play.bytecodeCache@ left on, its default; a DEV start shares the same way with the next start whose sources, JDK and classpath are unchanged.
+
+h3. <a name="gradle-queue">How the JVMs share the classes</a>
+
+Gradle deals the classes to the JVMs in turn, and each JVM runs the classes it was dealt only once the deal is over. Left at that, a JVM that drew a few long classes would still be working long after the others had finished. So the JVMs share one queue instead: each JVM offers the classes it was dealt, and each takes the next waiting class, whoever was dealt it, as soon as it is free. The run ends when its last class does.
+
+A class waiting in the queue is taken in this order: first the classes with no recorded time, in name order, then the others, longest first. Each class's time is kept under @build/play/test-queue@, so the order improves after the first run. @gradle clean@ removes the times, and the next run takes the classes in name order again.
+
+A class runs in one JVM from start to end, and @play.test.jvm@ names that JVM. What @--tests@ selects in a class is what runs of it, in whichever JVM takes it. Reports and the build's result are as before.
+
+Which classes share a JVM, and in what order they run there, changes from run to run, even with one JVM, since the times it orders by vary a little. Before the JVMs shared a queue, the same classes always went to the same JVM in the same order. So a class that passes only because of something an earlier class in its JVM left behind (a static field, a cache entry, rows in the in-memory @%test@ database) now passes in some runs and fails in others. Such a class depends on another class, and the fix is in the class itself: it sets up what it needs, and cleans up what it changes in a shared JVM.
+
+Three things differ from plain JUnit, where one run covers all of a JVM's classes:
+
+* Each class is a JUnit run of its own. A value a JUnit extension keeps in the root context's own store (@context.getRoot().getStore(...)@), and a global extension, last for one class rather than for the JVM. The launcher session's and execution request's stores (@StoreScope@) are kept for the whole run.
+* A class orderer (@junit.jupiter.testclass.order.default@ or <code>@TestClassOrder</code>) has no effect, because the queue decides the order.
+* JUnit's parallel execution runs a class's tests side by side, but no longer two classes of one JVM at once.
+
+The queue is a test engine of the framework's, @play-test-queue@, which runs Jupiter's tests itself. The task therefore leaves the @junit-jupiter@ engine out, and a build that names the engines to include with @useJUnitPlatform { includeEngines(...) }@ must name @play-test-queue@ instead.
 
 h3. One class, or one method
 

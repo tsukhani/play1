@@ -38,6 +38,7 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.getByType
@@ -572,6 +573,9 @@ class Play1Plugin : Plugin<Project> {
      * runs (see applyLaunchEnvironment). app/ and test/ are inputs because Play compiles them from
      * source: a template or a fixture is no class file Gradle would see change. certs/.env is one
      * too; an environment variable is not, so a build that changes only one reruns with --rerun.
+     * PF-264: Gradle deals the classes to the JVMs in turn, and each runs its share only once the
+     * deal is over, so the JVMs share one queue instead, in build/play/test-queue, and each takes
+     * the waiting class that took longest last time as soon as it frees (play.test.TestQueue).
      */
     private fun configureTestTask(project: Project, ext: Play1Extension) {
         val appDir = project.projectDir
@@ -587,6 +591,8 @@ class Play1Plugin : Plugin<Project> {
                 }
             }
         }
+        // PF-264: the JVMs share one queue of the classes, in build/ like the AOT cache
+        val testQueue = project.layout.buildDirectory.dir("play/test-queue")
         project.tasks.named("test", Test::class.java).configure {
             useJUnitPlatform()
             testLogging.exceptionFormat = TestExceptionFormat.FULL
@@ -607,7 +613,8 @@ class Play1Plugin : Plugin<Project> {
             systemProperty(LOG4J_SHUTDOWN_HOOK_PROPERTY, "false")
             systemProperty(START_APPLICATION_PROPERTY, "true")
             jvmArgumentProviders.add(CommandLineArgumentProvider {
-                listOf("-Dplay.version=${playVersion.get()}", "-javaagent:${frameworkJar.get().asFile.absolutePath}")
+                listOf("-Dplay.version=${playVersion.get()}", "-javaagent:${frameworkJar.get().asFile.absolutePath}",
+                    "-D$TEST_QUEUE_PROPERTY=${testQueue.get().asFile.absolutePath}")
             })
             // Not Gradle's own defaults for a test JVM, -Xmx512m and -ea, which no Play JVM has.
             // Gradle passes -Xmx512m whenever the task names no heap, and puts its -Xmx after every
@@ -622,6 +629,15 @@ class Play1Plugin : Plugin<Project> {
             confArgs.filterNot { it == ENABLE_PREVIEW && it in jvmArgs.orEmpty() }.forEach { jvmArgs(it) }
 
             doFirst { applyLaunchEnvironment(this as Test, appDir, testMode = true, logger) }
+            // The queue's engine runs Jupiter's tests itself (play.test.QueueTestEngine), so Jupiter
+            // is left out, unless the framework is one from before PF-264: frameworkVersion is the
+            // application's, not this plugin's, and such a framework's Jupiter runs them as before.
+            doFirst {
+                prepareTestQueue(testQueue.get().asFile)
+                if (hasTestQueueEngine(frameworkJar.get().asFile)) {
+                    ((this as Test).options as JUnitPlatformOptions).excludeEngines(JUPITER_ENGINE)
+                }
+            }
         }
     }
 
@@ -1765,6 +1781,37 @@ internal fun enablesPreview(value: String?): Boolean = value?.trim().equals("tru
 // PF-230: the system property that has play.test.PlayTestSession start the application in a JVM
 // of Gradle's test task, before the JUnit Platform loads the first test class.
 internal const val START_APPLICATION_PROPERTY = "play.test.startApplication"
+
+// PF-264: the system property that names the directory of the queue the test JVMs share
+// (play.test.TestQueue), and Jupiter's engine, which play.test.QueueTestEngine runs itself and
+// the task therefore leaves out.
+internal const val TEST_QUEUE_PROPERTY = "play.test.queue"
+internal const val JUPITER_ENGINE = "junit-jupiter"
+
+/** PF-264: whether the framework jar has the test queue's engine, which frameworks before it lack. */
+internal fun hasTestQueueEngine(frameworkJar: File): Boolean =
+    java.util.zip.ZipFile(frameworkJar).use { it.getEntry("play/test/QueueTestEngine.class") != null }
+
+/**
+ * PF-264: readies the test queue's directory for a run of the test task. The classes' times that
+ * the last run recorded in run/done go into `durations`, where the next run's JVMs read which
+ * classes take longest, and run/ goes, so that a JVM of this run counts only this run's JVMs and
+ * classes. A run that failed or was stopped still recorded the classes it finished.
+ */
+internal fun prepareTestQueue(dir: File) {
+    val times = sortedMapOf<String, String>()
+    fun read(line: String) {
+        val tab = line.indexOf('\t')
+        if (tab > 0) times[line.substring(0, tab)] = line.substring(tab + 1).trim()
+    }
+    val durations = File(dir, "durations")
+    if (durations.isFile) durations.forEachLine(action = ::read)
+    val run = File(dir, "run")
+    File(run, "done").listFiles()?.forEach { read(it.readText().trim()) }
+    dir.mkdirs()
+    if (times.isNotEmpty()) durations.writeText(times.entries.joinToString("") { "${it.key}\t${it.value}\n" })
+    if (run.exists() && !run.deleteRecursively()) throw GradleException("Cannot empty the test queue's directory $run")
+}
 
 // PF-230: how many JVMs Gradle's test task runs the application's tests in, unless
 // play1 { testJvms } or -PtestJvms says otherwise. Provisional, from a synthetic suite of 24

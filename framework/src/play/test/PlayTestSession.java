@@ -44,7 +44,8 @@ import play.server.Server;
  * <p>
  * Each test class then runs in a job of its own, as {@code /@tests} runs it: see
  * {@link PlayJUnitExtension#useCustomRunner}. Play stops at the JVM's exit, through the shutdown
- * hook every Play JVM has.
+ * hook every Play JVM has. The classes come from the queue the run's JVMs share, when the plugin
+ * names one: see {@link QueueTestEngine}.
  */
 public class PlayTestSession implements LauncherSessionListener {
 
@@ -63,6 +64,8 @@ public class PlayTestSession implements LauncherSessionListener {
         if (!Boolean.getBoolean(START_APPLICATION)) {
             return;
         }
+        // PF-264: before Play starts, so that no JVM of the run ends while this one's classes are to come
+        TestQueue.joinRun();
         synchronized (Play.class) {
             if (Play.started) {
                 return;
