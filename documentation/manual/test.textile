@@ -227,6 +227,8 @@ Each JVM starts the application once and has a heap of its own, so more JVMs tak
 
 The JVMs of a run compile the application once. The first to start compiles @app/@ and @test/@ and enhances the classes while the others wait, and they then take its classes from @tmp/@ instead of compiling them again, so a run of eight JVMs does not spend its first minute on eight identical compiles. This needs @tmp/@ to be writable and @play.bytecodeCache@ left on, its default; a DEV start shares the same way with the next start whose sources, JDK and classpath are unchanged.
 
+The application does not reload while the task runs. In DEV mode, under @play test@ and @play run@, every request first looks at every source file and the routes for a change, which in an application with a few thousand source files was most of the time of a test class that makes requests. Gradle compiled the sources before the task began, so its JVMs skip that look once the application has started. @Play.mode@ is still what @application.mode@ says, so code that reads it behaves as under @play test@. To test an edited source, run the task again.
+
 h3. <a name="gradle-queue">How the JVMs share the classes</a>
 
 Gradle deals the classes to the JVMs in turn, and each JVM runs the classes it was dealt only once the deal is over. Left at that, a JVM that drew a few long classes would still be working long after the others had finished. So the JVMs share one queue instead: each JVM offers the classes it was dealt, and each takes the next waiting class, whoever was dealt it, as soon as it is free. The run ends when its last class does.

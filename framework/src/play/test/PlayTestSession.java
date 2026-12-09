@@ -39,6 +39,10 @@ import play.server.Server;
  * configuration names, so that no two JVMs of a run share one; {@code http.port} then holds it,
  * where a test reads its JVM's port. HTTPS, when the configuration has a port for it, gets a
  * picked port too, in {@code https.port}.</li>
+ * <li>Once the application has started, a request and every other invocation run without looking for
+ * changed sources (PF-268, {@link Play#detectChangesBeforeInvocations}), with {@code Play.mode} still what the
+ * configuration says: the task compiled the sources before it began, and in DEV mode that detection was most of
+ * the CPU of a test class that makes requests.</li>
  * </ul>
  *
  * <p>
@@ -76,6 +80,8 @@ public class PlayTestSession implements LauncherSessionListener {
             new Server(httpsPort.equals("-1") ? new String[] { "--http.port=0" }
                     : new String[] { "--http.port=0", "--https.port=0" });
             PlayJUnitExtension.startInitialized();
+            // PF-268: after the start, which the invocations made meanwhile wait for in their detection
+            Play.detectChangesBeforeInvocations = false;
         }
         Thread.currentThread().setContextClassLoader(Play.classloader);
     }

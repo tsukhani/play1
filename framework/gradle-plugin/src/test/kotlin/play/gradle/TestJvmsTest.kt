@@ -41,7 +41,7 @@ class TestJvmsTest {
         .find(File(repo, "framework/build.xml").readText())!!.groupValues[1]
 
     @Test
-    fun `two JVMs keep a static and a server each, a class runs in its transaction, and a failure names its assertion`(@TempDir tmp: File) {
+    fun `two JVMs keep a static and a server each, a class runs in its transaction, a failure names its assertion, and a request looks for no changes`(@TempDir tmp: File) {
         ServerSocket(0).use { held ->
             val app = app(tmp, conf = "%test.http.port=${held.localPort}\n")
             for (n in listOf("One", "Two")) write(app, "test/Static${n}Test.java", staticTest(n))
@@ -114,6 +114,58 @@ class TestJvmsTest {
                     }
                 }
             """.trimIndent())
+            // PF-268: the application is in DEV mode, yet neither a FunctionalTest request nor a request to the
+            // JVM's server looks for changed sources or routes. The plugin counts the detections, and a direct
+            // Play.detectChanges() shows that it does.
+            write(app, "conf/play.plugins", "1000:plugins.DetectionCount")
+            write(app, "app/plugins/DetectionCount.java", """
+                package plugins;
+                public class DetectionCount extends play.PlayPlugin {
+                    public static final java.util.concurrent.atomic.AtomicInteger detections = new java.util.concurrent.atomic.AtomicInteger();
+                    @Override
+                    public void beforeDetectingChanges() {
+                        detections.incrementAndGet();
+                    }
+                }
+            """.trimIndent())
+            write(app, "test/NoChangeDetectionTest.java", """
+                import java.io.File;
+                import java.net.URI;
+                import java.net.http.*;
+                import org.junit.jupiter.api.Test;
+                import play.Play;
+                import play.mvc.Router;
+                import plugins.DetectionCount;
+                public class NoChangeDetectionTest extends play.test.FunctionalTest {
+                    @Test
+                    public void aRequestLooksForNoChangedSources() {
+                        int before = DetectionCount.detections.get();
+                        assertIsOk(GET("/"));
+                        assertEquals(before, DetectionCount.detections.get(), "the request looked for changed sources");
+                        assertEquals(Play.Mode.DEV, Play.mode);
+                        Play.detectChanges();
+                        assertEquals(before + 1, DetectionCount.detections.get(), "Play.detectChanges() called directly");
+                    }
+                    @Test
+                    public void aRequestToTheServerReloadsNoRoutes() throws Exception {
+                        File routes = Play.getFile("conf/routes");
+                        long modified = routes.lastModified();
+                        long loaded = Router.lastLoading;
+                        int before = DetectionCount.detections.get();
+                        try {
+                            assertTrue(routes.setLastModified(System.currentTimeMillis() + 60_000));
+                            HttpResponse<String> index = HttpClient.newHttpClient().send(
+                                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + Play.configuration.getProperty("http.port") + "/")).build(),
+                                HttpResponse.BodyHandlers.ofString());
+                            assertEquals("ok", index.body());
+                        } finally {
+                            routes.setLastModified(modified);
+                        }
+                        assertEquals(loaded, Router.lastLoading, "the request reloaded the routes");
+                        assertEquals(before, DetectionCount.detections.get(), "the request looked for changed sources");
+                    }
+                }
+            """.trimIndent())
             write(app, "test/FailingTest.java", """
                 public class FailingTest extends play.test.UnitTest {
                     @org.junit.jupiter.api.Test
@@ -138,6 +190,7 @@ class TestJvmsTest {
             assertTrue("at FailingTest.fails(FailingTest.java:5)" in failing, failing)
             assertPassed(app, "AmbientTest", 3)
             assertPassed(app, "InterruptTest", 4)
+            assertPassed(app, "NoChangeDetectionTest", 2)
 
             val one = jvmOf(app, "StaticOneTest")
             val two = jvmOf(app, "StaticTwoTest")

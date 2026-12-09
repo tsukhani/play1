@@ -82,6 +82,14 @@ public class Play {
      */
     public static boolean started = false;
     /**
+     * PF-268: whether a request or another invocation looks for changed sources before it runs, in DEV mode
+     * (see {@link #invocationDetectsChanges()}). {@code play.test.PlayTestSession} turns it off once it has started
+     * the application of a JVM that Gradle's test task runs: the task compiled the sources before it began, and a
+     * reload halfway through would test a tree that is half old and half new. {@link #mode} stays what the
+     * configuration says, and {@link #detectChanges()} called directly still detects.
+     */
+    public static volatile boolean detectChangesBeforeInvocations = true;
+    /**
      * PF-262: whether {@link #stop()} is stopping the plugins. Guarded by the {@code Play.class} monitor,
      * which {@code stop()} holds meanwhile, so only the stopping thread ever reads it as true.
      */
@@ -991,6 +999,16 @@ public class Play {
             fatalServerErrorOccurred();
             return false;
         }
+    }
+
+    /**
+     * PF-268: whether an invocation is to look for changed sources before it runs. Always while the application is
+     * not started, whatever {@link #detectChangesBeforeInvocations} says: the detection is then what waits for a
+     * start in progress, and what starts the application when none is, and an invocation that went straight to
+     * {@link #start()} would stop the application another thread had just started and start it again.
+     */
+    public static boolean invocationDetectsChanges() {
+        return detectChangesBeforeInvocations || !started;
     }
 
     /**

@@ -283,7 +283,7 @@ public class PlayHandler extends ChannelInboundHandlerAdapter {
             CachedBoundActionMethodArgs.init();
 
             try {
-                if (Play.mode == Play.Mode.DEV) {
+                if (Play.mode == Play.Mode.DEV && Play.invocationDetectsChanges()) {
                     Router.detectChanges(Play.ctxPath);
                 }
                 if (Play.mode == Play.Mode.PROD) {

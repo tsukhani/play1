@@ -306,7 +306,9 @@ public class Invoker {
          */
         public boolean init() {
             Thread.currentThread().setContextClassLoader(Play.classloader);
-            Play.detectChanges();
+            if (Play.invocationDetectsChanges()) {
+                Play.detectChanges();
+            }
             if (!Play.started) {
                 if (Play.mode == Mode.PROD) {
                     throw new UnexpectedException("Application is not started");
