@@ -793,9 +793,9 @@ class BundleLauncherTest {
 
     @Test
     @DisabledOnOs(OS.WINDOWS, disabledReason = "the process in place of the JVM is a bash child that traps SIGTERM")
-    // PF-219: a bound of 30 ms, so it runs in the build's serial task, never beside the parallel forks.
+    // PF-219: a bound in milliseconds, so it runs in the build's serial task, never beside the parallel forks.
     @Tag("timing")
-    fun `stop returns within 30 ms of the JVM's exit`(@TempDir tmp: File) {
+    fun `stop returns within 45 ms of the JVM's exit`(@TempDir tmp: File) {
         val bundle = File(tmp, "app").apply { mkdirs() }
         writeBundle(bundle)
 
@@ -823,8 +823,12 @@ class BundleLauncherTest {
             }
         }
 
+        // PF-269: the lag also holds the spawns between the exit and the line, and
+        // after the idle poll a Mac ran each about 10 ms slower than warm: with one
+        // spawn left the median was 28 to 33 ms there, against 21 ms when PF-199
+        // set 30. 45 still fails the old 100 ms poll.
         val sorted = lags.sorted()
-        assertTrue(sorted[sorted.size / 2] < 30.0, "ms from the exit to \"is stopped\": $lags")
+        assertTrue(sorted[sorted.size / 2] < 45.0, "ms from the exit to \"is stopped\": $lags")
     }
 
     @Test

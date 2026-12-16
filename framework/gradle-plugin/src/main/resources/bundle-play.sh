@@ -379,7 +379,9 @@ stop_play_pid() {
         sleep 0.02
     done
     if ! kill -0 "$1" 2>/dev/null; then
-        rm -f "$PLAY_STOP_FILE"
+        # PF-269: off Windows there is no stop file to remove, as stopPlay leaves
+        # it alone there, and a spawn after the idle wait cost about 10 ms.
+        [ "$WINDOWS_JVM" != 1 ] || rm -f "$PLAY_STOP_FILE"
         return 0
     fi
     [ "$WINDOWS_JVM" = 1 ] || return 1
