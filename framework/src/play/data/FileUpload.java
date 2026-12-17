@@ -11,8 +11,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class FileUpload implements Upload {
+
+    private static final AtomicLong partFolders = new AtomicLong();
 
     FileItem fileItem;
     File defaultFile;
@@ -26,8 +29,10 @@ public class FileUpload implements Upload {
         File tmp = TempFilePlugin.createTempFolder();
         // Check that the file has a name to avoid to override the field folder
         if (fileItem.getName().trim().length() > 0) {
+            // A folder per part: parts of one request can share a field and a file name (a browser names
+            // every pasted image image.png), and one path for both let the last part overwrite the others.
             defaultFile = new File(tmp, FilenameUtils.getName(fileItem.getFieldName()) + File.separator
-                    + FilenameUtils.getName(fileItem.getName()));
+                    + partFolders.getAndIncrement() + File.separator + FilenameUtils.getName(fileItem.getName()));
             try {
                 // Compare as Paths, not as strings. The temp folder is named
                 // "<millis>_<counter>" (TempFilePlugin.createTempFolder), so a String
