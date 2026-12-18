@@ -460,6 +460,10 @@ public abstract class Binder {
         for (BeanWrapper.Property prop : bw.getWrappers()) {
             ParamNode propParamNode = paramNode.getChild(prop.getName());
             if (propParamNode != null) {
+                // PF-271: with play.data.binding.requireBindable true, only a @Bindable property is set
+                if (!BindableFields.allows(bean.getClass(), prop, propParamNode)) {
+                    continue;
+                }
                 // Create new ParamsContext for this property
                 Annotation[] annotations = null;
                 // first we try with annotations resolved from property

@@ -342,6 +342,39 @@ public static void editProfile(@As("profile") User user) {
 
 In this case, the @isAdmin@ field will never be bound from the @editProfile@ action, even if an malicious user includes a @user.isAdmin=true@ field in a fake form post.
 
+h3. <a name="bindable">Binding only what you mark: @play.data.binding.Bindable</a>
+
+By default, binding sets every public field and setter that a request parameter names, so every field you do not want a request to set needs a <code>@NoBinding</code>. You can turn that around: set @play.data.binding.requireBindable@ to @true@, and binding sets only what is marked <code>@play.data.binding.Bindable</code>. Every other field keeps its value, even when a request names it.
+
+bc. # conf/application.conf
+play.data.binding.requireBindable=true
+
+bc. @Entity
+public class User extends Model {
+    @Bindable public String name;
+    @Bindable public String email;
+    public boolean isAdmin;
+    public String role;
+}
+
+With that setting, a post of @user.name=Ann&user.isAdmin=true@ to @save(User user)@ sets @name@ and leaves @isAdmin@ as it was. The key is @false@ by default, which binds as Play always has; a value other than @true@ or @false@ stops the application when it starts.
+
+These are bindable:
+
+* A field or setter marked <code>@Bindable</code>. A setter is also bindable when the field of the same name is marked.
+* Every field and setter that a class marked <code>@Bindable</code> declares, for a class that exists only to receive a form. Fields it inherits follow the annotations of the class that declares them.
+* A relation, such as @post.author@, when the relation field is marked. The row it loads is bound by the rules of its own class.
+
+<code>@NoBinding</code> and @play.data.binding.deniedFields@ win over <code>@Bindable</code>.
+
+What the setting does not change:
+
+* A JPA entity's key still picks the row that an edit form posts: @user.id=42@ loads row 42 and binds the other parameters onto it. The key field itself is set from a request only when it is marked, so a request cannot choose the id of a new row. Whether the user may edit row 42 is for the action to check after binding.
+* YAML fixtures that @Fixtures@ loads set every field: they are trusted data.
+* A JSON body that an action parses itself, with Gson for example, does not go through binding.
+
+In DEV mode, the first time a request names a field that is not bindable, Play logs a warning that names the parameter and the field, once for each class and field, so that you can see which fields stopped updating when you turn the setting on. In PROD mode it logs nothing.
+
 h3. <a name="typebinder">play.data.binding.TypeBinder / TypeUnbinder</a>
 
 The *@As* annotation also allows you to define a completely custom binder and/or unbinder. A custom binder / unbinder is subclass of @TypeBinder@ / @TypeUnbinder@ that you define in your project. For example:

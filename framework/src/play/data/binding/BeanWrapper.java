@@ -27,7 +27,8 @@ public class BeanWrapper {
      * <em>application-specific</em> sensitive fields (e.g. {@code id}, {@code role},
      * {@code isAdmin}) should annotate those fields with {@code @NoBinding} or set
      * {@code play.data.binding.deniedFields} (comma-separated) to extend this list at
-     * runtime.
+     * runtime, or set {@code play.data.binding.requireBindable} so that only fields
+     * marked {@link Bindable} are bound (PF-271).
      */
     private static final Set<String> RESERVED_DENIED_FIELDS = Set.of(
         "class", "classLoader", "protectionDomain", "module"
@@ -78,6 +79,15 @@ public class BeanWrapper {
 
     public Collection<Property> getWrappers() {
         return wrappers.values();
+    }
+
+    /**
+     * @param name a property name
+     * @return whether the property exists here and is {@link Bindable} (PF-271)
+     */
+    public boolean isBindable(String name) {
+        Property prop = wrappers.get(name);
+        return prop != null && prop.isBindable();
     }
 
     public void set(String name, Object instance, Object value) {
@@ -174,7 +184,7 @@ public class BeanWrapper {
             if (denied.contains(propertyname)) {
                 continue;
             }
-            Property wrapper = new Property(propertyname, method);
+            Property wrapper = new Property(propertyname, method, beanClass);
             wrappers.put(propertyname, wrapper);
         }
     }
@@ -188,13 +198,15 @@ public class BeanWrapper {
         private Method setter;
         private Field field;
         private String[] profiles;
+        private final boolean bindable;
 
-        Property(String propertyName, Method setterMethod) {
+        Property(String propertyName, Method setterMethod, Class<?> beanClass) {
             name = propertyName;
             setter = setterMethod;
             type = setter.getParameterTypes()[0];
             annotations = setter.getAnnotations();
             genericType = setter.getGenericParameterTypes()[0];
+            bindable = BindableFields.isBindable(setter, propertyName, beanClass);
             setProfiles(this.annotations);
         }
 
@@ -205,7 +217,20 @@ public class BeanWrapper {
             type = field.getType();
             annotations = field.getAnnotations();
             genericType = field.getGenericType();
+            bindable = BindableFields.isBindable(field);
             setProfiles(this.annotations);
+        }
+
+        /**
+         * @return whether this property is {@link Bindable}, which matters only while
+         *         {@code play.data.binding.requireBindable} is true (PF-271)
+         */
+        public boolean isBindable() {
+            return bindable;
+        }
+
+        Class<?> getDeclaringClass() {
+            return setter != null ? setter.getDeclaringClass() : field.getDeclaringClass();
         }
 
         public void setProfiles(Annotation[] annotations) {

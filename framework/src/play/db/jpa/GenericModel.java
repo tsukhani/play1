@@ -30,6 +30,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import play.Play;
 import play.data.binding.BeanWrapper;
+import play.data.binding.BindableFields;
 import play.data.binding.Binder;
 import play.data.binding.BindingAnnotations;
 import play.data.binding.ParamNode;
@@ -194,6 +195,11 @@ public class GenericModel extends JPABase {
                 }
 
                 if (isEntity) {
+                    // PF-271: a relation a request may not set is left alone here; Binder.bindBean
+                    // below refuses its parameters too, and says so in DEV
+                    if (BindableFields.required() && !bw.isBindable(field.getName())) {
+                        continue;
+                    }
 
                     ParamNode fieldParamNode = paramNode.getChild(field.getName(), true);
 
@@ -265,6 +271,15 @@ public class GenericModel extends JPABase {
             // #1601 - If name is empty, we're dealing with "root" request parameters (without prefixes).
             // Must not call rootParamNode.getChild in that case, as it returns null. Use rootParamNode itself instead.
             ParamNode beanNode = StringUtils.isEmpty(name) ? rootParamNode : rootParamNode.getChild(name, true);
+            if (BindableFields.required()) {
+                // PF-271: the key picked the row (JPAPlugin.bind) and is not set from the request
+                // unless it is @Bindable, which is the point, so it is not warned about either
+                for (String key : new JPAModelLoader((Class<? extends play.db.Model>) o.getClass()).keyNames()) {
+                    if (!bw.isBindable(key)) {
+                        beanNode.removeChild(key, removedNodesList);
+                    }
+                }
+            }
             Binder.bindBean(beanNode, o, annotations);
             return (T) o;
         } catch (Exception e) {

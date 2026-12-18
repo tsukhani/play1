@@ -38,6 +38,7 @@ import play.Logger;
 import play.Play;
 import play.classloading.ApplicationClasses;
 import play.data.binding.As;
+import play.data.binding.BindableFields;
 import play.data.binding.Binder;
 import play.data.binding.ParamNode;
 import play.data.binding.RootParamNode;
@@ -312,7 +313,9 @@ public class Fixtures {
                         // have an embedded class we should ignore it.
                         if (Model.class.isAssignableFrom(cType)) {
 
-                            Model model = (Model) Binder.bind(rootParamNode, "object", cType, cType, annotations);
+                            // PF-271: fixtures are trusted data, bound with every field settable
+                            // whatever play.data.binding.requireBindable says
+                            Model model = (Model) BindableFields.trusted(() -> Binder.bind(rootParamNode, "object", cType, cType, annotations));
                             for (Field f : model.getClass().getFields()) {
                                 if (!Modifier.isStatic(f.getModifiers())) {
 	                                if (f.getType().isAssignableFrom(Map.class)) {
@@ -331,7 +334,8 @@ public class Fixtures {
                                 tType = tType.getSuperclass();
                             }
                         } else {
-                            idCache.put(cType.getName() + "-" + id, Binder.bind(rootParamNode, "object", cType, cType, annotations));
+                            idCache.put(cType.getName() + "-" + id,
+                                    BindableFields.trusted(() -> Binder.bind(rootParamNode, "object", cType, cType, annotations)));
                         }
                     }
                 }

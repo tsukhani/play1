@@ -1,0 +1,3 @@
+BindUser(fixtureUser):
+    name: Fixture
+    role: admin

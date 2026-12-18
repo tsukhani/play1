@@ -131,6 +131,9 @@ public final class ConfigRequirements {
         // PF-231: play.test.TestTransaction reads anything but none as ambient, so a mistyped
         // none would leave every test in the runner's transaction without a word.
         requireIn(FRAMEWORK, "play.test.transaction", "ambient", "none");
+        // PF-271: play.data.binding.BindableFields reads anything but true as off, so a mistyped
+        // true would leave every field bindable without a word.
+        requireIn(FRAMEWORK, "play.data.binding.requireBindable", "true", "false");
         // application.session.sameSite is deliberately not declared. Its value only takes
         // effect as Lax, Strict or None in that exact letter case, and anything else is
         // dropped from the cookie rather than refused; a case-blind allowed set would either
