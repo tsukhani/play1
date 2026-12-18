@@ -2,7 +2,9 @@ package play.mvc;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,9 +55,17 @@ public class SseStream {
     private static final VirtualThreadScheduledExecutor SCHEDULER =
             new VirtualThreadScheduledExecutor("sse");
 
+    /**
+     * PF-273: the streams whose {@link #completion()} a request is waiting on in
+     * {@code Controller.await}, each with how many requests wait on it. The shutdown drain closes
+     * them ({@link #closeAwaited()}), since nothing else ends such a wait before the event loops
+     * close.
+     */
+    private static final ConcurrentHashMap<SseStream, Integer> AWAITED = new ConcurrentHashMap<>();
+
     private final Http.Response response;
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private final F.Promise<Void> completion = new F.Promise<>();
+    private final Completion completion = new Completion(this);
     private final CopyOnWriteArrayList<Runnable> closeHooks = new CopyOnWriteArrayList<>();
 
     private volatile ScheduledFuture<?> heartbeatTask;
@@ -221,7 +231,9 @@ public class SseStream {
      * A promise that resolves with {@code null} when this stream closes.
      * Pass to {@code Controller.await(...)} to suspend the request thread
      * until the SSE lifecycle ends — the canonical pattern for long-lived
-     * subscription endpoints.
+     * subscription endpoints. At a stop the server closes a stream a request
+     * waits on this way before it closes its connections, so the request
+     * returns and ends its response then too (PF-273).
      */
     public F.Promise<Void> completion() {
         return completion;
@@ -241,6 +253,55 @@ public class SseStream {
         }
         closeHooks.clear();
         completion.invoke(null);
+    }
+
+    /**
+     * PF-273, for the server's shutdown drain: close every stream a request is waiting on in
+     * {@code Controller.await(stream.completion())}, so that each such request returns and ends its
+     * response while the event loops still run. Each stream is closed on a virtual thread of its
+     * own, so an {@link #onClose} hook that blocks cannot hold the drain past its timeout; the
+     * drain waits for the requests themselves, which stay counted as in flight while they wait.
+     * A stream already closing is left alone.
+     *
+     * @return how many streams it began to close
+     */
+    public static int closeAwaited() {
+        int closing = 0;
+        for (SseStream stream : AWAITED.keySet()) {
+            if (!stream.isClosed()) {
+                SCHEDULER.submit(stream::close);
+                closing++;
+            }
+        }
+        return closing;
+    }
+
+    /**
+     * PF-273: called by {@code Controller.await} before it waits on {@code future}. When that is a
+     * stream's {@link #completion()}, it records the wait for {@link #closeAwaited()} and returns
+     * the stream, which {@link #awaitEnded()} must be called on when the wait ends; otherwise it
+     * returns {@code null}.
+     */
+    static SseStream awaitedBy(Future<?> future) {
+        if (future instanceof Completion c) {
+            AWAITED.merge(c.stream, 1, Integer::sum);
+            return c.stream;
+        }
+        return null;
+    }
+
+    /** PF-273: the end of a wait that {@link #awaitedBy} recorded. */
+    void awaitEnded() {
+        AWAITED.computeIfPresent(this, (stream, waits) -> waits == 1 ? null : waits - 1);
+    }
+
+    /** {@link #completion()}'s promise, which knows its stream, so that {@code await} can tell a wait on one (PF-273). */
+    static final class Completion extends F.Promise<Void> {
+        final SseStream stream;
+
+        Completion(SseStream stream) {
+            this.stream = stream;
+        }
     }
 
     // ------------------------------------------------------------------------

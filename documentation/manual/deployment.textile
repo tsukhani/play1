@@ -26,6 +26,8 @@ bc. play stop /path/to/myapp
 
 That reads @server.pid@ and sends a clean shutdown signal so in-flight requests drain.
 
+A request waiting in @await(sse.completion())@ for a server-sent events stream to close is ended too: the server closes the stream, which runs its @onClose@ hooks, and waits, within @play.shutdown.drain.timeout@, for the action to return and end its response before it closes the connections. A request waiting in any other @await(…)@, a long poll for one, is not waited for: it is interrupted once the connections are closed, and its end is logged at DEBUG, since there is no client left to answer.
+
 h4. <a name="windows-stop">Stopping on Windows</a>
 
 Windows has no signal another process can send a Java process. Ending one from outside, through @ProcessHandle.destroy()@ or through @kill@ in Git Bash, MSYS2 or Cygwin, terminates it before any shutdown hook runs: no request drain, no <code>@OnApplicationStop</code> jobs, no closed H2 database, and no log output that was still buffered. So on Windows @play stop@, @play restart@ and a bundle's @./play stop@ write a stop file instead, beside the pid file (@server.pid.stop@ for @server.pid@). The application watches for that file, which @play start@, @play restart@ and @./play start@ name to it in @-Dplay.stopFile@ on Windows, and stops as it does at a shutdown signal (PF-243). On macOS and Linux the start commands name no stop file and the stop commands still send SIGTERM, which only the application's own user or root can send.

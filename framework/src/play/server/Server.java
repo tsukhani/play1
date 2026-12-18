@@ -28,12 +28,15 @@ import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.codec.http3.Http3;
 import io.netty.handler.codec.quic.InsecureQuicTokenHandler;
 import io.netty.handler.codec.quic.Quic;
+import io.netty.util.concurrent.EventExecutor;
+import io.netty.util.concurrent.Future;
 import org.apache.logging.log4j.LogManager;
 import play.Invoker;
 import play.Logger;
 import play.Play;
 import play.Play.Mode;
 import play.libs.IO;
+import play.mvc.SseStream;
 import play.server.quic.Http3ServerInitializer;
 import play.server.quic.Http3SslContextFactory;
 import play.server.ssl.SslHttpServerPipelineFactory;
@@ -462,6 +465,13 @@ public class Server {
      * PF-188: before all three it waits, at most {@link #BIND_WAIT_MS}, for a constructor still
      * binding. That wait holds no monitor either: the constructor takes this class's to register
      * its event loops.
+     * <p>
+     * PF-273: phase 2 first closes every SSE stream a request waits on in
+     * {@code await(stream.completion())}, such a wait being counted in flight, and between phases 2
+     * and 3 every event loop runs the tasks queued on it ({@link #runQueuedEventLoopTasks()}). A
+     * waiting request then returns and ends its response while the loops still run. Before, it
+     * stayed parked until {@code Invoker.stop()} interrupted it after the loops had closed, and the
+     * 500 written for that interrupt made Netty log an ERROR.
      */
     public static void gracefulShutdown() {
         try {
@@ -474,16 +484,52 @@ public class Server {
         }
         stopAccepting();
         long timeoutMs = drainTimeoutMs();
+        // PF-273: a request waiting for an SSE stream to close is counted in flight, and only the
+        // stream's close ends that wait, so close them first, and on every poll those a request
+        // begins to wait on meanwhile.
+        int streams = SseStream.closeAwaited();
+        if (streams > 0) {
+            Logger.info("Shutdown drain: closing %d SSE stream(s) that requests wait on", streams);
+        }
         long before = Invoker.inflightInvocations.get();
         if (before > 0) {
-            if (Invoker.awaitQuiescence(timeoutMs)) {
+            if (Invoker.awaitQuiescence(timeoutMs, SseStream::closeAwaited)) {
                 Logger.info("Shutdown drain: %d in-flight request(s) completed", before);
             } else {
                 Logger.warn("Shutdown drain timed out after %d ms with %d request(s) still in flight; forcing close",
                         timeoutMs, Invoker.inflightInvocations.get());
             }
         }
+        runQueuedEventLoopTasks();
         shutdownEventLoops();
+    }
+
+    /**
+     * PF-273: let every event loop run the tasks queued on it before the loops are shut down. A
+     * request that has just ended queued its last write there: the end of a stream the drain
+     * closed, or a response written from the request's thread. A loop that is shutting down closes
+     * its channels before it runs the tasks it still holds (Netty 4.2's
+     * {@code SingleThreadIoEventLoop.run}: {@code prepareToDestroy()}, then {@code runAllTasks}),
+     * so such a write could be lost. One empty task per loop, waited for, runs after them; a loop
+     * that has begun its tasks finishes the batch before it closes anything. Bounded by 2 s in all,
+     * as {@link #stopAccepting()} bounds each listener's close.
+     */
+    static synchronized void runQueuedEventLoopTasks() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        List<Future<?>> ran = new ArrayList<>();
+        for (EventLoopGroup g : eventLoopGroups) {
+            for (EventExecutor loop : g) {
+                if (!loop.isShuttingDown()) {
+                    ran.add(loop.submit(() -> { }));
+                }
+            }
+        }
+        for (Future<?> task : ran) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0 || !task.awaitUninterruptibly(left, TimeUnit.NANOSECONDS)) {
+                return;
+            }
+        }
     }
 
     private static long drainTimeoutMs() {

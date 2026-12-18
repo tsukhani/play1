@@ -64,7 +64,8 @@ public class WebSocketShutdownDrainTest {
             long ms = stop(server, app);
 
             assertThat(ms).as("ms from SIGTERM to exit; console:%n%s", read(console(app))).isLessThan(10_000);
-            assertThat(read(console(app))).doesNotContain("Shutdown drain timed out");
+            // PF-273: and the socket the stop ends leaves no ERROR behind, as an SSE wait did.
+            assertThat(read(console(app))).doesNotContain("Shutdown drain timed out", "] ERROR ");
         } finally {
             socket.cancel();
         }

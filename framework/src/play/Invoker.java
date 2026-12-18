@@ -134,17 +134,28 @@ public class Invoker {
      * inversion this whole change set exists to prevent.
      *
      * <p>Counts actively-running invocations only. A request parked in {@code Controller.await(...)}
-     * (SSE, long-poll, await-on-future) brackets its wait with {@link #suspendInflight()} /
+     * (long-poll, await-on-future, await on a delay) brackets its wait with {@link #suspendInflight()} /
      * {@link #resumeInflight()} (PF-121), so it is not counted while suspended, and so does a
      * WebSocket action waiting in {@code Http.Inbound.nextEvent()} for its next frame (PF-205);
-     * this drains active work, not open streams or sockets — those are closed by the subsequent
-     * hard shutdown.</p>
+     * this drains active work, not open sockets — those are closed by the subsequent hard
+     * shutdown. A request waiting on an SSE stream's {@code completion()} stays counted (PF-273):
+     * the shutdown drain closes that stream, through {@link #awaitQuiescence(long, Runnable)}.</p>
      *
      * @param timeoutMs
      *            maximum time to wait, in milliseconds; {@code <= 0} polls once without waiting
      * @return {@code true} if the in-flight count reached zero, {@code false} on timeout
      */
     public static boolean awaitQuiescence(long timeoutMs) {
+        return awaitQuiescence(timeoutMs, () -> { });
+    }
+
+    /**
+     * {@link #awaitQuiescence(long)}, running {@code beforeEachPoll} before every look at the count.
+     * The shutdown drain closes the SSE streams requests wait on there (PF-273), the ones a request
+     * began to wait on since the last poll included.
+     */
+    public static boolean awaitQuiescence(long timeoutMs, Runnable beforeEachPoll) {
+        beforeEachPoll.run();
         if (timeoutMs <= 0) {
             return inflightInvocations.get() == 0;
         }
@@ -154,6 +165,7 @@ public class Invoker {
                 return false;
             }
             LockSupport.parkNanos(2_000_000L); // 2ms poll; no lock held
+            beforeEachPoll.run();
         }
         return true;
     }
@@ -180,6 +192,10 @@ public class Invoker {
      * counter — it only lowers the count for the span of the wait — so it stays balanced with
      * {@link #submitTracked}'s single decrement no matter how the wait ends (normal return,
      * timeout, interrupt).</p>
+     *
+     * <p>PF-273: a wait on an SSE stream's {@code completion()} is not bracketed: the shutdown
+     * drain closes that stream, so the wait ends, and counted throughout, the request cannot look
+     * finished to the drain before it has ended its response.</p>
      */
     public static void suspendInflight() {
         inflightInvocations.decrementAndGet();

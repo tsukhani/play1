@@ -1171,8 +1171,9 @@ public class Controller implements PlayController, ControllerSupport, LocalVaria
         }
         Request.current().isNew = false;
         // PF-121: see await(int) — the VT blocks on future.get(); don't count it as active
-        // in-flight work while suspended so the shutdown drain can reach quiescence.
-        Invoker.suspendInflight();
+        // in-flight work while suspended so the shutdown drain can reach quiescence. PF-273:
+        // except a wait on an SSE stream's completion; see beginWait.
+        SseStream stream = beginWait(future);
         try {
             return future.get();
         } catch (InterruptedException ie) {
@@ -1183,7 +1184,7 @@ public class Controller implements PlayController, ControllerSupport, LocalVaria
             if (cause instanceof RuntimeException re) throw re;
             throw new UnexpectedException(cause);
         } finally {
-            Invoker.resumeInflight();
+            endWait(stream);
         }
     }
 
@@ -1191,7 +1192,7 @@ public class Controller implements PlayController, ControllerSupport, LocalVaria
         Request.current().isNew = false;
         T result;
         // PF-121: see await(Future) — only the wait is suspended; the callback runs counted.
-        Invoker.suspendInflight();
+        SseStream stream = beginWait(future);
         try {
             result = future.get();
         } catch (InterruptedException ie) {
@@ -1202,13 +1203,39 @@ public class Controller implements PlayController, ControllerSupport, LocalVaria
             if (cause instanceof RuntimeException re) throw re;
             throw new UnexpectedException(cause);
         } finally {
-            Invoker.resumeInflight();
+            endWait(stream);
         }
         try {
             callback.invoke(result);
         } catch (Throwable t) {
             if (t instanceof RuntimeException re) throw re;
             throw new UnexpectedException(t);
+        }
+    }
+
+    /**
+     * Begin a wait on {@code future}: take the request out of the in-flight count for it (PF-121),
+     * unless {@code future} is an SSE stream's {@link SseStream#completion()} (PF-273). The shutdown
+     * drain closes every stream a request waits on and then waits for the in-flight count, so such
+     * a wait stays counted: the drain then cannot see no request in flight while one it has woken
+     * has yet to count itself again, and it lets the event loops close only after that request has
+     * ended its response. Pair with {@link #endWait} in a {@code finally}.
+     *
+     * @return the stream whose completion this is, or {@code null} for a wait taken out of the count
+     */
+    private static SseStream beginWait(Future<?> future) {
+        SseStream stream = SseStream.awaitedBy(future);
+        if (stream == null) {
+            Invoker.suspendInflight();
+        }
+        return stream;
+    }
+
+    private static void endWait(SseStream stream) {
+        if (stream == null) {
+            Invoker.resumeInflight();
+        } else {
+            stream.awaitEnded();
         }
     }
 

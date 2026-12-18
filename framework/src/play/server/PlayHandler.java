@@ -1027,6 +1027,10 @@ public class PlayHandler extends ChannelInboundHandlerAdapter {
         if (Logger.isTraceEnabled()) {
             Logger.trace("serve404: begin");
         }
+        if (stopping(ctx)) {
+            Logger.debug("No 404 for request %s: the server is stopping", describe(request));
+            return;
+        }
         Map<String, Object> binding = getBindingForErrors(e, false);
 
         String format = Request.current().format;
@@ -1070,6 +1074,22 @@ public class PlayHandler extends ChannelInboundHandlerAdapter {
         }
     }
 
+    /**
+     * PF-273: whether {@code ctx}'s event loop is shutting down, so the server is stopping. Nothing
+     * written there reaches the client: the loop closes its channels, and once it has terminated
+     * it can run no write's listener, for each of which Netty logs an ERROR. A request it cut off,
+     * such as a long-poll that {@code Invoker.stop()} interrupted, is no failure of the
+     * application's, so its error page is not written and it is logged at DEBUG. A client that left
+     * while the server runs is not this case: its 500 is still logged at ERROR.
+     */
+    static boolean stopping(ChannelHandlerContext ctx) {
+        return ctx.executor().isShuttingDown();
+    }
+
+    private static String describe(Request request) {
+        return request == null ? "(none)" : request.method + " " + request.url;
+    }
+
     protected static Map<String, Object> getBindingForErrors(Exception e, boolean isError) {
         return ErrorBindings.forError(e, isError);
     }
@@ -1087,6 +1107,10 @@ public class PlayHandler extends ChannelInboundHandlerAdapter {
                                 Request request, Response response) {
         if (Logger.isTraceEnabled()) {
             Logger.trace("serve500: begin");
+        }
+        if (stopping(ctx)) {
+            Logger.debug(e, "No 500 for request %s: the server is stopping", describe(request));
+            return;
         }
 
         FullHttpResponse nettyResponse = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,
