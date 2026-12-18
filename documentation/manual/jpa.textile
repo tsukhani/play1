@@ -255,7 +255,9 @@ bc. public static void save(Long id) {
     }
 }
 
-This is far more intuitive. Moreover since it could be tedious to explicitly call @save()@ on a large object graph, the @save()@ call is automatically cascaded to the relationships annotated with the @cascade=CascadeType.ALL@ attribute.
+This is far more intuitive. Moreover since it could be tedious to explicitly call @save()@ on a large object graph, the @save()@ call is automatically cascaded to the relationships annotated with the @cascade=CascadeType.ALL@ or @cascade=CascadeType.PERSIST@ attribute.
+
+Explicit save is also what lets an action refuse a request after binding: nothing a request bound onto a row is written unless the action saves that row. An action that saves a bound row still has to check that the user may change it, see "Check that the user may change the row":controllers#ownership.
 
 h2. <a name="lazy">Lazy attributes</a>
 

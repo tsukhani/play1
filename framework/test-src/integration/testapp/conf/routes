@@ -28,4 +28,5 @@ GET     /requestpath/context       RequestPathController.loggingContext
 GET     /requestpath/query         RequestPathController.query
 POST    /binding/user              BindingController.save
 POST    /binding/note              BindingController.saveNote
+POST    /binding/refuse            BindingController.refuse
 GET     /public/                   staticDir:public

@@ -281,7 +281,7 @@ h2. <a name="objectbinding">JPA object binding</a>
 
 You can automatically bind a JPA object using the HTTP to Java binding.
 
-You can provide the @user.id@ field yourself in the HTTP parameters. When Play finds the @id@ field, it loads the matching instance from the database before editing it. The other parameters provided by the HTTP request are then applied. So you can save it directly.
+You can provide the @user.id@ field yourself in the HTTP parameters. When Play finds the @id@ field, it loads the matching instance from the database before editing it. The other parameters provided by the HTTP request are then applied. So you can save it directly, once you have checked that the user may change that row: see "Check that the user may change the row":#ownership.
 
 bc. public static void save(User user) {
     user.save(); // ok with 1.0.1
@@ -292,7 +292,69 @@ You can use JPA binding to modify complete object graphs in the same way as POJO
 bc. user.id = 1
 &user.name=morten
 &user.address.id=34
-&user.address.street=MyStreet 
+&user.address.street=MyStreet
+
+h3. <a name="ownership">Check that the user may change the row</a>
+
+The request, not your application, chooses which row JPA binding loads. A post of @user.id=42@ loads row 42 whoever sent it, and a relation set by id does the same: @user.address.id=34@ loads address 34, binds the @user.address.*@ parameters onto it and attaches it to the user. Binding cannot know whether the person who sent the request may change row 42 or use address 34, and no binding setting can decide it for you. An action that saves a bound object has to check that itself, before it calls @save()@.
+
+Load the row, check it, bind the form onto it, and then check the rows that the form attached:
+
+bc. public static void save(Long id) {
+    Post post = Post.findById(id);
+    notFoundIfNull(post);
+    if (!post.author.equals(currentUser())) {
+        forbidden();
+    }
+    post.edit(params.getRootParamNode(), "post");
+    if (post.category != null && !post.category.owner.equals(currentUser())) {
+        forbidden();
+    }
+    validation.valid(post);
+    if (validation.hasErrors()) {
+        edit(id);
+    }
+    post.save();
+    show(id);
+}
+
+Here @currentUser()@ stands for however your application finds the signed-in user. The first check reads the post as it is stored, because nothing from the request has been bound onto it yet. The category comes from the request, so it can only be checked after binding.
+
+A check that runs after binding must read only fields that the request cannot set. So must every check in an action that takes the object as a parameter, as in @save(Post post)@, where binding has applied the request before your code starts. A related row is bound too: a post of @post.category.owner.id=7@ would change the owner of the category it loaded before the check reads it. So mark the fields your checks read <code>@NoBinding</code>, or, with @play.data.binding.requireBindable@ set, leave them without <code>@Bindable</code> (see "Binding only what you mark":#bindable). Marking @author@ also keeps a form from handing the post to someone else:
+
+bc. public class Post extends Model {
+    @NoBinding @ManyToOne public User author;
+    @ManyToOne public Category category;
+    public String title;
+}
+ 
+public class Category extends Model {
+    @NoBinding @ManyToOne public User owner;
+    public String name;
+}
+ 
+public static void save(Post post) {
+    if (!currentUser().equals(post.author)) {
+        forbidden();
+    }
+    if (post.category != null && !currentUser().equals(post.category.owner)) {
+        forbidden();
+    }
+    post.save();
+}
+
+Refusing after binding writes nothing. Binding changes the rows it loads only in memory, and Play writes an entity only when you call @save()@ on it or a @save()@ cascades to it (see "Explicit save":jpa#save). So an action that calls @forbidden()@ before @save()@ leaves the database as it was. What binding changed on a related row, such as @post.category.name@, is written when @post.save()@ cascades to that relation, which is when the relation is declared with @cascade = CascadeType.ALL@ or @cascade = CascadeType.PERSIST@. Without such a cascade it is not written, even when you save the post. Which category the post points to is a column of the post, and is written with it.
+
+When several actions make the same check, put it in an interceptor annotated <code>@Before</code> (see "Interceptions":#interceptions). Its parameters are bound like an action's, so for actions that take the row's id as @id@:
+
+bc. @Before(only = {"edit", "save", "delete"})
+static void checkAuthor(Long id) {
+    Post post = Post.findById(id);
+    notFoundIfNull(post);
+    if (!post.author.equals(currentUser())) {
+        forbidden();
+    }
+}
 
 h2. <a name="custombinding">Custom binding</a>
 

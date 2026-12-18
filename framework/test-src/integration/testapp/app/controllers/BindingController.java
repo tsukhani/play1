@@ -19,6 +19,11 @@ public class BindingController extends Controller {
                 + ";adminTeam=" + (user.adminTeam == null ? null : user.adminTeam.id));
     }
 
+    /** PF-272: an action whose check fails after binding, and that therefore never saves. */
+    public static void refuse(BindUser user) {
+        forbidden();
+    }
+
     public static void saveNote(BindNote note) {
         note.save();
         renderText("id=" + note.id + ";text=" + note.text + ";secret=" + note.secret);
