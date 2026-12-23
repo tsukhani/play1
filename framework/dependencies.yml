@@ -226,11 +226,11 @@ require:    &allDependencies
     # legacy io.prometheus:simpleclient line. HdrHistogram + LatencyUtils are
     # micrometer-core runtime transitives — declared explicitly because
     # transitiveDependencies is off.
-    - io.micrometer -> micrometer-core 1.18.0
-    - io.micrometer -> micrometer-commons 1.18.0
-    - io.micrometer -> micrometer-observation 1.18.0
-    - io.micrometer -> micrometer-registry-prometheus 1.18.0
-    - io.micrometer -> micrometer-registry-otlp 1.18.0
+    - io.micrometer -> micrometer-core 1.18.1
+    - io.micrometer -> micrometer-commons 1.18.1
+    - io.micrometer -> micrometer-observation 1.18.1
+    - io.micrometer -> micrometer-registry-prometheus 1.18.1
+    - io.micrometer -> micrometer-registry-otlp 1.18.1
     # From 1.18.0 micrometer-registry-otlp shades the OpenTelemetry exporter and its
     # OTLP marshalling, so it has no runtime dependency of its own: opentelemetry-proto
     # and protobuf-java, which 1.17 needed, are no longer declared here.
