@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The fork against Helidon 4.5.7 SE and MP and Quarkus 3.40.1, one application at a time, on one JDK and one machine
+"""The fork against Helidon 4.5.8 SE and MP and Quarkus 3.40.1, one application at a time, on one JDK and one machine
 (PF-235, PF-236, PF-252).
 
     python3 run.py --framework <a built checkout of this repository> [--out <dir>] [--steps ...] [--apps ...] [--quick]
@@ -55,7 +55,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HELIDON = "4.5.7"
+HELIDON = "4.5.8"
 QUARKUS = "3.40.1"
 APPS = ("fork", "se", "mp", "quarkus")
 ENDPOINTS = {

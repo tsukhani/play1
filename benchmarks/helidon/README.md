@@ -1,6 +1,6 @@
 # The fork against Helidon and Quarkus
 
-A head-to-head of this fork with Helidon 4.5.7 SE and MP (PF-236) and with Quarkus 3.40.1 (PF-252). It measures the
+A head-to-head of this fork with Helidon 4.5.8 SE and MP (PF-236) and with Quarkus 3.40.1 (PF-252). It measures the
 work of PF-235: each of the fork's metrics at or better than Helidon MP's. The reasons for that target are in
 [ADR 0003](../../docs/adr/0003-stay-on-the-fork-over-helidon.md). Quarkus is the full-stack Java framework most often
 reported fastest, so PF-252 measures the fork against it with PF-235's method and decision rule. It is 3.40.1 and not

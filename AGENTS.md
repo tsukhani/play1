@@ -115,7 +115,7 @@ Its own tests are gated by `ant test` via the `gradle-plugin-test` target (PF-17
 
 ### Benchmarks against Helidon
 
-`benchmarks/helidon/` (PF-236) measures the fork against Helidon 4.5.7 SE and MP, and against Quarkus 3.40.1 (PF-252):
+`benchmarks/helidon/` (PF-236) measures the fork against Helidon 4.5.8 SE and MP, and against Quarkus 3.40.1 (PF-252):
 - **The applications:** four minimal applications with the same endpoints (plain text, JSON, JDBC, JPA and SSE), each
   built by Gradle with the checkout's own wrapper, Quarkus with its own Gradle plugin, in JVM mode. They send the same
   security headers, the fork's defaults, which the Helidon applications add in a filter (PF-249) and Quarkus in its
