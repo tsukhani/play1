@@ -87,7 +87,7 @@ require:    &allDependencies
     - org.hibernate.accessor -> hibernate-accessor 0.1.0
     - org.jboss.logging -> jboss-logging 3.6.3.Final
     - jakarta.transaction -> jakarta.transaction-api 2.0.1
-    - jakarta.xml.bind -> jakarta.xml.bind-api 4.0.5
+    - jakarta.xml.bind -> jakarta.xml.bind-api 4.0.6
     # jaxb-runtime 4.0.x (jakarta namespace) replaces the old 2.3.9 (javax),
     # matching jakarta.xml.bind-api 4.0.5 + Hibernate 7's JAXB usage. Under
     # transitiveDependencies: false its runtime tree is declared explicitly
