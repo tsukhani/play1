@@ -273,6 +273,27 @@
       matchManagers: ["github-actions"],
       pinDigests: true,
       labels: ["dependencies", "ci"]
+    },
+    {
+      // Mend-hosted Renovate has had HTTP 429 from Maven Central on every run since
+      // 2026-12-10, because Sonatype rate-limits its heaviest consumers, and every update group
+      // that needs a Maven lookup errored without a PR. Until Mend's own proxy for Central is
+      // live (renovatebot/renovate discussion #48599, due for every Mend-hosted repository on
+      // 2027-01-19), these dependencies are looked up on Google's mirror of Central, which
+      // serves the same maven-metadata.xml. registryUrls in a packageRule overrides what a
+      // manager extracted, so the rules take only what comes from Central alone:
+      // framework/dependencies.yml, whose regex manager names no registry, and the Gradle
+      // builds' dependencies, which declare mavenCentral() only. Plugins (depType plugin) keep
+      // the Gradle Plugin Portal their builds declare. Remove both rules once Mend's proxy is on.
+      matchManagers: ["custom.regex"],
+      matchDatasources: ["maven"],
+      registryUrls: ["https://maven-central.storage-download.googleapis.com/maven2/"]
+    },
+    {
+      // The Gradle half of the rule above.
+      matchManagers: ["gradle"],
+      matchDepTypes: ["dependencies"],
+      registryUrls: ["https://maven-central.storage-download.googleapis.com/maven2/"]
     }
   ],
 
