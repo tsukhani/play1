@@ -23,7 +23,7 @@ require:    &allDependencies
     - org.apache.commons -> commons-lang3 3.22.0
     - org.apache.commons -> commons-text 1.15.0
     - commons-logging -> commons-logging 1.4.0
-    - com.h2database -> h2 2.5.252
+    - com.h2database -> h2 2.6.260
     - jakarta.activation -> jakarta.activation-api 2.1.4
     - com.sun.mail -> jakarta.mail 2.0.2
     - jakarta.inject -> jakarta.inject-api 2.0.1

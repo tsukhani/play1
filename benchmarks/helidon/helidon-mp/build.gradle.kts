@@ -24,7 +24,7 @@ dependencies {
     runtimeOnly("io.helidon.integrations.cdi:helidon-integrations-cdi-jta-weld")
     runtimeOnly("io.helidon.integrations.cdi:helidon-integrations-cdi-jpa")
     runtimeOnly("io.helidon.integrations.cdi:helidon-integrations-cdi-hibernate")
-    runtimeOnly("com.h2database:h2:2.5.252")
+    runtimeOnly("com.h2database:h2:2.6.260")
     runtimeOnly("io.helidon.logging:helidon-logging-jul")
     jandex(platform("io.helidon:helidon-dependencies:4.5.7"))
     jandex("io.smallrye:jandex")

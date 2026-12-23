@@ -16,7 +16,7 @@ dependencies {
     runtimeOnly("io.helidon.logging:helidon-logging-jul")
     // the versions of the fork's framework/lib, so both sides run the same pool and database
     implementation("com.zaxxer:HikariCP:7.1.0")
-    implementation("com.h2database:h2:2.5.252")
+    implementation("com.h2database:h2:2.6.260")
 }
 
 tasks.withType<JavaCompile> { options.release = 25 }

@@ -19,7 +19,7 @@ dependencies {
     implementation("io.quarkus:quarkus-agroal")
     implementation("io.quarkus:quarkus-jdbc-h2")
     // the version of the fork's framework/lib, so every side runs the same database
-    implementation("com.h2database:h2:2.5.252")
+    implementation("com.h2database:h2:2.6.260")
     // BoringSSL, the TLS the fork runs: the fork's netty-tcnative-boringssl-static, which quarkus.tls.ssl-engine=openssl
     // takes up (run.py's --quarkus-tls). Quarkus's own netty-tcnative is Linux only and links the system's OpenSSL.
     for (platform in listOf("linux-x86_64", "linux-aarch_64", "osx-aarch_64", "osx-x86_64")) {

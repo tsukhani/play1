@@ -12,7 +12,7 @@ The four applications have the same endpoints:
 |---|---|
 | `/plaintext` | `Hello, World!` |
 | `/json` | `{"message":"Hello, World!"}` |
-| `/db` | one random row of 10,000 in in-memory H2 2.5.252, through a pool of 30 (HikariCP 7.1.0; Agroal, Quarkus's own, on Quarkus), over JDBC |
+| `/db` | one random row of 10,000 in in-memory H2 2.6.260, through a pool of 30 (HikariCP 7.1.0; Agroal, Quarkus's own, on Quarkus), over JDBC |
 | `/jpa` | the same row as an entity, in a transaction (not on SE, which has no JPA) |
 | `/sse` | 200 events named `token`, each a small JSON object, then the end of the stream |
 
@@ -26,7 +26,7 @@ The four applications have the same endpoints:
   - Quarkus REST with blocking endpoints, and Jackson for JSON;
   - Agroal for JDBC;
   - Hibernate ORM 7.4.9.Final through an injected `EntityManager` in a JTA transaction (Narayana);
-  - H2 2.5.252, the fork's version, in memory;
+  - H2 2.6.260, the fork's version, in memory;
   - `/sse` through the same JAX-RS `SseEventSink` as MP's, its element type declared with Quarkus's
     `@RestStreamElementType`.
 
