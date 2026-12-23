@@ -92,10 +92,10 @@ require:    &allDependencies
     # matching jakarta.xml.bind-api 4.0.5 + Hibernate 7's JAXB usage. Under
     # transitiveDependencies: false its runtime tree is declared explicitly
     # (companion versions per jaxb-bom 4.0.9).
-    - org.glassfish.jaxb -> jaxb-runtime 4.0.9
-    - org.glassfish.jaxb -> jaxb-core 4.0.9
-    - org.glassfish.jaxb -> txw2 4.0.9
-    - com.sun.istack -> istack-commons-runtime 4.2.0
+    - org.glassfish.jaxb -> jaxb-runtime 4.0.10
+    - org.glassfish.jaxb -> jaxb-core 4.0.10
+    - org.glassfish.jaxb -> txw2 4.0.10
+    - com.sun.istack -> istack-commons-runtime 4.2.1
     - org.eclipse.angus -> angus-activation 2.0.3
     - com.fasterxml -> classmate 1.8.0
     - org.hibernate.orm -> hibernate-jcache 7.4.17.Final
