@@ -258,8 +258,8 @@ require:    &allDependencies
     - com.squareup.okhttp3 -> okhttp 5.5.1
     - com.squareup.okhttp3 -> okhttp-jvm 5.5.1
     - com.squareup.okhttp3 -> okhttp-sse 5.5.1
-    - com.squareup.okio -> okio 3.18.2
-    - com.squareup.okio -> okio-jvm 3.18.2
+    - com.squareup.okio -> okio 3.19.0
+    - com.squareup.okio -> okio-jvm 3.19.0
     - org.jetbrains.kotlin -> kotlin-stdlib 2.5.0
 
 # Default repositories, used for all projects
