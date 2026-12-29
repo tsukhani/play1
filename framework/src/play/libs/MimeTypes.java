@@ -18,6 +18,8 @@ import play.mvc.Http;
 public class MimeTypes {
 
     private static Properties mimetypes = null;
+    /** Set once {@link #mimetypes} holds every type: only then is it read without the lock (PF-277). */
+    private static volatile boolean filled = false;
     private static final Pattern extPattern = Pattern.compile("^.*\\.([^.]+)$");
 
     /**
@@ -120,6 +122,7 @@ public class MimeTypes {
     }
 
     private static synchronized void initMimetypes() {
+        // Already there but not filled: a plugin's addMimeTypes() looks a type up itself, or one threw.
         if (mimetypes != null)
             return;
         // Load default mimetypes from the framework
@@ -147,10 +150,11 @@ public class MimeTypes {
                 mimetypes.setProperty(type, value);
             }
         }
+        filled = true;
     }
 
     private static Properties mimetypes() {
-        if (mimetypes == null) {
+        if (!filled) {
             initMimetypes();
         }
         return mimetypes;
