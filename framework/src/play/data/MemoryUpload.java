@@ -4,13 +4,25 @@ import java.io.File;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import org.apache.commons.fileupload.FileItem;
+import play.exceptions.UnexpectedException;
 
 public class MemoryUpload implements Upload {
 
-    final FileItem fileItem;
+    private final byte[] content;
+    private final String contentType;
+    private final String fileName;
+    private final String fieldName;
 
     public MemoryUpload(FileItem fileItem) {
-        this.fileItem = fileItem;
+        // PF-279: read now, because ApacheMultipartParser deletes a spilled part's file before the action runs.
+        // The item is not kept: one that was never spilled holds its bytes too.
+        content = fileItem.get();
+        contentType = fileItem.getContentType();
+        fileName = fileItem.getName();
+        fieldName = fileItem.getFieldName();
+        if (content == null) {
+            throw new UnexpectedException("Cannot read the uploaded file " + fileName);
+        }
     }
 
     @Override
@@ -20,37 +32,37 @@ public class MemoryUpload implements Upload {
 
     @Override
     public byte[] asBytes() {
-        return fileItem.get();
+        return content;
     }
 
     @Override
     public InputStream asStream() {
-        return new ByteArrayInputStream(fileItem.get());
+        return new ByteArrayInputStream(content);
     }
 
     @Override
     public String getContentType() {
-        return fileItem.getContentType();
+        return contentType;
     }
 
     @Override
     public String getFileName() {
-        return fileItem.getName();
+        return fileName;
     }
 
     @Override
     public String getFieldName() {
-        return fileItem.getFieldName();
+        return fieldName;
     }
 
     @Override
     public Long getSize() {
-        return fileItem.getSize();
+        return (long) content.length;
     }
 
     @Override
     public boolean isInMemory() {
-        return fileItem.isInMemory();
+        return true;
     }
 
 }

@@ -1255,7 +1255,7 @@ Values:
 
 * an absolute path
 * a relative path, relative to the application directory
-* @none@ so that no temporary directory will be used
+* @none@ so that no temporary directory will be used. Uploaded files are then kept in memory, whatever their size, up to "upload.maxFileSize":#upload.maxFileSize, so an action has to take them as an @Upload@ or a @byte[]@: a @File@ parameter is @null@
 
 Default: @tmp@
 
@@ -1316,7 +1316,7 @@ The maximum size permitted for the complete request. A value of -1 indicates no 
 
 bc. upload.maxRequestSize=2048
 
-Default: @-1@
+Default: @10485760@ (10 MB)
 
 h3(#upload.maxFileSize). upload.maxFileSize
 
@@ -1324,7 +1324,7 @@ The maximum size permitted for a single uploaded file, as opposed to. A value of
 
 bc. upload.maxFileSize=1024
 
-Default: @-1@
+Default: @10485760@ (10 MB)
 
 h2(#xforwarded). Proxy forwarding
 

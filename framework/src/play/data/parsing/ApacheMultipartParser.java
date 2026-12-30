@@ -152,7 +152,10 @@ public class ApacheMultipartParser extends DataParser {
             this.contentType = stream.getContentType();
             this.isFormField = stream.isFormField();
             this.fileName = FilenameUtils.getName(stream.getName());
-            this.sizeThreshold = Integer.parseInt(Play.configuration.getProperty("upload.threshold", "10240"));
+            // PF-279: without a temp folder it may write to, a part stays in memory. getTempFile() would name a file in
+            // the working directory, or one in the read-only folder.
+            this.sizeThreshold = Play.tmpDir == null || Play.readOnlyTmp ? Integer.MAX_VALUE
+                    : Integer.parseInt(Play.configuration.getProperty("upload.threshold", "10240"));
             this.repository = null;
         }
         // ------------------------------- Methods from javax.activation.DataSource
