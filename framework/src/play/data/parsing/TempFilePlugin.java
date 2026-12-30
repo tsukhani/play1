@@ -2,12 +2,14 @@ package play.data.parsing;
 
 import java.io.File;
 import java.io.IOException;
-import java.text.DecimalFormat;
+import java.nio.file.Files;
+import java.util.UUID;
 
 import org.apache.commons.io.FileUtils;
 
 import play.Play;
 import play.PlayPlugin;
+import play.exceptions.UnexpectedException;
 import play.utils.PlayThreadLocal;
 
 /**
@@ -16,17 +18,6 @@ import play.utils.PlayThreadLocal;
  */
 public class TempFilePlugin extends PlayPlugin {
 
-    private static final DecimalFormat format = new DecimalFormat("##########");
-
-    static {
-        format.setMinimumIntegerDigits(10);
-        format.setGroupingUsed(false);
-    }
-    private static long count = 0;
-
-    private static synchronized long getCountLocal() {
-        return count++;
-    }
     public static final ThreadLocal<File> tempFolder = new PlayThreadLocal<>();
 
     public static File createTempFolder() {
@@ -34,10 +25,17 @@ public class TempFilePlugin extends PlayPlugin {
             return null;
         }
         if (tempFolder.get() == null) {
-            File file = new File(Play.tmpDir +
-                    File.separator + "uploads" + File.separator +
-                    System.currentTimeMillis() + "_" + format.format(getCountLocal()));
-            file.mkdirs();
+            File uploads = new File(Play.tmpDir, "uploads");
+            uploads.mkdirs();
+            // PF-278: several JVMs can share this folder, so the name must be one no other JVM picks, and
+            // createDirectory, unlike mkdirs, refuses a folder that exists. Not createTempDirectory, whose
+            // folder only its owner can read.
+            File file = new File(uploads, UUID.randomUUID().toString());
+            try {
+                Files.createDirectory(file.toPath());
+            } catch (IOException e) {
+                throw new UnexpectedException(e);
+            }
             tempFolder.set(file);
         }
         return tempFolder.get();

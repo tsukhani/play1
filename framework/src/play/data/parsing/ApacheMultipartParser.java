@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.UUID;
 
 import org.apache.commons.fileupload.FileItem;
 import org.apache.commons.fileupload.FileItemHeaders;
@@ -24,7 +25,6 @@ import org.apache.commons.fileupload.FileUploadBase;
 import org.apache.commons.fileupload.FileUploadException;
 import org.apache.commons.fileupload.ParameterParser;
 import org.apache.commons.fileupload.RequestContext;
-import org.apache.commons.fileupload.disk.DiskFileItem;
 import org.apache.commons.fileupload.util.Closeable;
 import org.apache.commons.fileupload.util.LimitedInputStream;
 import org.apache.commons.fileupload.util.Streams;
@@ -109,10 +109,6 @@ public class ApacheMultipartParser extends DataParser {
         public static final String DEFAULT_CHARSET = "ISO-8859-1";
 
         // ----------------------------------------------------------- Data members
-        /**
-         * Counter used in unique identifier generation.
-         */
-        private static int counter = 0;
         /**
          * The name of the form field as provided by the browser.
          */
@@ -447,33 +443,12 @@ public class ApacheMultipartParser extends DataParser {
                 tempDir = Play.tmpDir;
             }
 
-            String fileName = "upload_" + getUniqueId() + ".tmp";
+            // PF-278: several JVMs can share this folder, and a name that exists is truncated, not refused
+            String fileName = "upload_" + UUID.randomUUID() + ".tmp";
 
             File f = new File(tempDir, fileName);
             fileTracker.track(f, this);
             return f;
-        }
-        // -------------------------------------------------------- Private methods
-
-        /**
-         * Returns an identifier that is unique within the class loader used to load this class, but does not have
-         * random-like apearance.
-         *
-         * @return A String with the non-random looking instance identifier.
-         */
-        private static String getUniqueId() {
-            int current;
-            synchronized (DiskFileItem.class) {
-                current = counter++;
-            }
-            String id = Integer.toString(current);
-
-            // If you manage to get more than 100 million of ids, you'll
-            // start getting ids longer than 8 characters.
-            if (current < 100000000) {
-                id = ("00000000" + id).substring(id.length());
-            }
-            return id;
         }
 
         @Override
